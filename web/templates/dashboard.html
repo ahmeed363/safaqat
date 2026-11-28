@@ -174,6 +174,10 @@
                         <i class="fa-solid fa-newspaper"></i>
                         نشرة عروض اليوم
                     </button>
+                    <button onclick="openFbTextModal()" class="px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-black text-xs flex items-center gap-2 transition shadow-md shadow-blue-600/25 whitespace-nowrap">
+                        <i class="fa-brands fa-facebook"></i>
+                        منشور فيسبوك يدوي
+                    </button>
                     <button onclick="openCustomTestModal()" class="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center gap-2 transition shadow-sm whitespace-nowrap">
                         <i class="fa-solid fa-paper-plane"></i>
                         تجربة صفقة جديدة
@@ -688,6 +692,86 @@
                     <i class="fa-solid fa-check"></i>
                     حفظ التعديلات
                 </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MANUAL FACEBOOK POST GENERATOR MODAL -->
+    <div id="fb-text-modal" class="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-6 hidden overflow-y-auto">
+        <div class="bg-slate-800 border border-slate-700 rounded-2xl max-w-3xl w-full p-5 sm:p-6 space-y-4 shadow-2xl my-auto">
+            <div class="flex items-center justify-between border-b border-slate-700 pb-3">
+                <h3 class="text-base sm:text-lg font-black text-white flex items-center gap-2">
+                    <i class="fa-brands fa-facebook text-blue-400"></i>
+                    مولّد منشورات فيسبوك اليدوية (آخر العروض / حسب السلعة / حسب المدينة)
+                </h3>
+                <button onclick="closeFbTextModal()" class="text-slate-400 hover:text-white text-lg">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1">عدد العروض:</label>
+                    <input type="number" id="fb-gen-count" value="20" min="3" max="60" onchange="generateFbManualPost()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white font-bold focus:outline-none focus:border-blue-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1">تصفية حسب سلعة (اختياري):</label>
+                    <input type="text" id="fb-gen-product" placeholder="مثال: دجاج، زيت، سكر..." oninput="debouncedFbGen()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1">تصفية حسب المدينة:</label>
+                    <select id="fb-gen-area" onchange="generateFbManualPost()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500">
+                        <option value="">كل المدن والمحافظات</option>
+                        <option value="مدينة غزة والشمال">مدينة غزة والشمال</option>
+                        <option value="دير البلح">دير البلح</option>
+                        <option value="المحافظة الوسطى">المحافظة الوسطى</option>
+                        <option value="خانيونس">خانيونس</option>
+                        <option value="رفح والمواصي">رفح والمواصي</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-slate-400 font-bold">اختصارات سريعة:</span>
+                    <button onclick="setFbProductQuick('')" class="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold">الكل</button>
+                    <button onclick="setFbProductQuick('دجاج')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">دجاج</button>
+                    <button onclick="setFbProductQuick('زيت')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">زيت</button>
+                    <button onclick="setFbProductQuick('سكر')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">سكر</button>
+                    <button onclick="setFbProductQuick('جبنة')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">جبنة</button>
+                    <button onclick="setFbProductQuick('سمك')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">سمك</button>
+                    <button onclick="setFbProductQuick('منظف')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">منظفات</button>
+                    <button onclick="setFbProductQuick('بن')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">بن وقهوة</button>
+                </div>
+                <label class="inline-flex items-center gap-2 text-slate-200 font-bold cursor-pointer">
+                    <input type="checkbox" id="fb-gen-store" checked onchange="generateFbManualPost()" class="accent-blue-500 w-4 h-4">
+                    <span>تضمين اسم المحل</span>
+                </label>
+            </div>
+
+            <div>
+                <div class="flex items-center justify-between mb-1">
+                    <span class="text-xs font-bold text-slate-300">📝 نص المنشور الجاهز (<span id="fb-gen-matched" class="text-emerald-400">0</span> عرض):</span>
+                    <button onclick="generateFbManualPost()" class="text-xs font-bold text-sky-400 hover:text-sky-300"><i class="fa-solid fa-rotate-right"></i> تحديث النص</button>
+                </div>
+                <textarea id="fb-gen-output" rows="11" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs sm:text-sm text-white leading-relaxed focus:outline-none focus:border-blue-500"></textarea>
+            </div>
+
+            <div>
+                <span class="block text-xs font-bold text-amber-300 mb-1">💬 أول تعليق (الروابط — لتجنب تقييد وصول فيسبوك):</span>
+                <textarea id="fb-gen-comment" rows="3" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs text-slate-300 focus:outline-none focus:border-amber-500"></textarea>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-700">
+                <button onclick="copyFbTextArea('fb-gen-output', this)" class="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-black flex items-center justify-center gap-2 transition">
+                    <i class="fa-solid fa-copy"></i>
+                    <span>نسخ نص المنشور كاملاً</span>
+                </button>
+                <button onclick="copyFbTextArea('fb-gen-comment', this)" class="py-2.5 px-4 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-300 text-xs font-black flex items-center justify-center gap-2 transition">
+                    <i class="fa-solid fa-comment-dots"></i>
+                    <span>نسخ أول تعليق</span>
+                </button>
+                <button onclick="closeFbTextModal()" class="py-2.5 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-bold transition">إغلاق</button>
             </div>
         </div>
     </div>
@@ -1848,6 +1932,65 @@ https://safaqat-pi7r.onrender.com/gaza
         async function rejectSubmission(id) {
             const res = await fetch(`/api/submissions/${id}/reject`, { method: 'POST' });
             if (res.ok) loadAnalyticsAndSubmissions();
+        }
+
+        let _fbGenTimer = null;
+        function debouncedFbGen() {
+            clearTimeout(_fbGenTimer);
+            _fbGenTimer = setTimeout(generateFbManualPost, 350);
+        }
+
+        function openFbTextModal() {
+            document.getElementById('fb-text-modal').classList.remove('hidden');
+            generateFbManualPost();
+        }
+
+        function closeFbTextModal() {
+            document.getElementById('fb-text-modal').classList.add('hidden');
+        }
+
+        function setFbProductQuick(kw) {
+            document.getElementById('fb-gen-product').value = kw;
+            generateFbManualPost();
+        }
+
+        async function generateFbManualPost() {
+            const count = parseInt(document.getElementById('fb-gen-count').value || '20', 10);
+            const product = document.getElementById('fb-gen-product').value.trim();
+            const area = document.getElementById('fb-gen-area').value;
+            const includeStore = document.getElementById('fb-gen-store').checked;
+
+            const params = new URLSearchParams({
+                count: Math.min(60, Math.max(3, count || 20)),
+                product,
+                area,
+                include_store: includeStore ? 'true' : 'false',
+            });
+
+            document.getElementById('fb-gen-output').value = 'جاري تجهيز النص المنسق...';
+            try {
+                const res = await fetch('/api/fb_post_generator?' + params.toString());
+                const data = await res.json();
+                document.getElementById('fb-gen-matched').textContent = data.matched_count || 0;
+                document.getElementById('fb-gen-output').value = data.post_text || '';
+                document.getElementById('fb-gen-comment').value = data.first_comment || '';
+            } catch (e) {
+                document.getElementById('fb-gen-output').value = 'تعذر توليد النص: ' + e.message;
+            }
+        }
+
+        async function copyFbTextArea(elemId, btn) {
+            const val = document.getElementById(elemId).value;
+            try {
+                await navigator.clipboard.writeText(val);
+            } catch (e) {
+                const el = document.getElementById(elemId);
+                el.select();
+                document.execCommand('copy');
+            }
+            const orig = btn.innerHTML;
+            btn.innerHTML = '<i class="fa-solid fa-check"></i> <span>تم النسخ ✅</span>';
+            setTimeout(() => { btn.innerHTML = orig; }, 1600);
         }
 
         // Init on load

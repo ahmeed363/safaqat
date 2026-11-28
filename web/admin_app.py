@@ -596,6 +596,119 @@ async def get_daily_digest(slot_hour: Optional[int] = None, _: bool = Depends(re
     from core.digest_scheduler import get_digest_data
     return get_digest_data(limit=80, slot_hour=slot_hour)
 
+@app.get("/api/fb_post_generator")
+async def generate_manual_facebook_post(
+    count: int = Query(20, ge=3, le=60),
+    product: str = Query(""),
+    area: str = Query(""),
+    include_store: bool = Query(True),
+    _: bool = Depends(require_admin),
+):
+    """توليد منشور فيسبوك نصي منسق جاهز للنسخ والنشر اليدوي (الكل / حسب سلعة / حسب المدينة)"""
+    from core.ai_evaluator import is_invalid_product_name
+    from core.digest_scheduler import get_gaza_now, MONTHS_AR
+
+    prod_q = str(product or "").strip().lower()
+    area_q = str(area or "").strip()
+
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+        SELECT d.id, d.product_name, d.price, d.currency, d.location, d.summary_ar, d.post_time_text,
+               s.name AS store_name, s.city_area AS store_area
+        FROM deals d
+        LEFT JOIN stores s ON d.store_id = s.id
+        WHERE d.is_bargain = 1 AND d.price > 0
+        ORDER BY
+            CASE
+                WHEN d.post_time_text LIKE 'اليوم%' THEN 1
+                WHEN d.post_time_text LIKE 'أمس%' THEN 2
+                ELSE 3
+            END ASC,
+            COALESCE(d.creation_time, 0) DESC,
+            d.id DESC
+        LIMIT 500
+        """)
+        rows = [dict(r) for r in cursor.fetchall()]
+
+    items = []
+    for r in rows:
+        p_name = str(r.get("product_name") or "").strip()
+        if is_invalid_product_name(p_name):
+            continue
+        gen_area = _extract_general_area(r.get("location", ""), r.get("store_area", ""))
+        raw_area_blob = f"{r.get('location', '')} {r.get('store_area', '')} {gen_area}"
+
+        if prod_q and prod_q not in p_name.lower() and prod_q not in str(r.get("summary_ar") or "").lower():
+            continue
+        if area_q and area_q != "الكل" and (area_q not in raw_area_blob and gen_area != area_q):
+            continue
+
+        curr_raw = str(r.get("currency") or "ILS").upper()
+        curr_label = "شيكل" if curr_raw in ("ILS", "NIS", "SHEKEL", "شيكل") else ("$" if curr_raw in ("USD", "دولار") else curr_raw)
+        try:
+            p_val = float(r.get("price", 0))
+            p_str = str(int(p_val)) if p_val.is_integer() else f"{p_val:.1f}".rstrip("0").rstrip(".")
+        except Exception:
+            p_str = str(r.get("price", ""))
+
+        store_nm = str(r.get("store_name") or "متجر معتمد").strip()
+        items.append({
+            "id": r["id"],
+            "product_name": p_name,
+            "price": p_str,
+            "currency": curr_label,
+            "area": gen_area,
+            "store_name": store_nm,
+        })
+        if len(items) >= count:
+            break
+
+    now_gaza = get_gaza_now()
+    date_ar = f"{now_gaza.day} {MONTHS_AR.get(now_gaza.month, '')}"
+
+    if prod_q and area_q and area_q != "الكل":
+        header = f"🔍 أرخص أسعار ({product.strip()}) في {area_q} اليوم ({date_ar}) ⚡👇"
+    elif prod_q:
+        header = f"🛒 مقارنة أسعار ({product.strip()}) اليوم في محلات قطاع غزة ({date_ar}) ⚡👇"
+    elif area_q and area_q != "الكل":
+        header = f"📍 أقوى {len(items)} عروض وأسعار اليوم في {area_q} ({date_ar}) 🔥👇"
+    else:
+        header = f"🔥 أحدث {len(items)} عرض وأرخص الأسعار في أسواق غزة اليوم ({date_ar}) ⚡👇"
+
+    lines = []
+    for idx, it in enumerate(items, 1):
+        store_part = f" — 🏪 {it['store_name']}" if include_store else ""
+        lines.append(f"{idx}) 🔹 {it['product_name']}: {it['price']} {it['currency']}{store_part} (📍 {it['area']})")
+
+    body_lines = "\n".join(lines) if lines else "لا توجد عروض مطابقة لهذا البحث حالياً — جرّب تعديل اسم السلعة أو اختيار كل المدن."
+
+    post_text = (
+        f"{header}\n\n"
+        f"{body_lines}\n\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"📲 للمزيد من الأسعار الحية لحظة بلحظة وتفعيل تنبيهات نزول الأسعار، انضم لقناتنا على تليجرام:\n"
+        f"📢 القناة: @gaza_safaqat\n"
+        f"🤖 البوت الذكي: @gaza_safaqat_bot\n"
+        f"👇 أو افتح رابط دليل الأسعار المباشر في أول تعليق!"
+    )
+
+    first_comment = (
+        "🌐 دليل الأسعار الحي (ابحث عن أي سلعة مجاناً):\n"
+        "https://safaqat-pi7r.onrender.com/gaza?ref=fb\n\n"
+        "🤖 بوت البحث وتنبيهات الأسعار الفورية على تليجرام:\n"
+        "https://t.me/gaza_safaqat_bot?start=fb_manual\n\n"
+        "📲 قناة العروض اليومية:\n"
+        "https://t.me/gaza_safaqat"
+    )
+
+    return {
+        "matched_count": len(items),
+        "post_text": post_text,
+        "first_comment": first_comment,
+        "items": items,
+    }
+
 @app.get("/api/analytics")
 async def get_analytics_endpoint(days: int = Query(7, ge=1, le=90), _: bool = Depends(require_admin)):
     """تحليلات البحث والزيارات وطلبات التجار"""
