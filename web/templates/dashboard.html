@@ -747,10 +747,16 @@
                     <button data-kw="منظف" onclick="setFbProductQuick('منظف')" class="fb-chip px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">منظفات</button>
                     <button data-kw="بن" onclick="setFbProductQuick('بن')" class="fb-chip px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">بن وقهوة</button>
                 </div>
-                <label class="inline-flex items-center gap-2 text-slate-200 font-bold cursor-pointer">
-                    <input type="checkbox" id="fb-gen-store" checked onchange="generateFbManualPost()" class="accent-blue-500 w-4 h-4">
-                    <span>تضمين اسم المحل</span>
-                </label>
+                <div class="flex flex-wrap items-center gap-4">
+                    <label class="inline-flex items-center gap-2 text-slate-200 font-bold cursor-pointer">
+                        <input type="checkbox" id="fb-gen-store" checked onchange="generateFbManualPost()" class="accent-blue-500 w-4 h-4">
+                        <span>تضمين اسم المحل</span>
+                    </label>
+                    <label class="inline-flex items-center gap-2 text-emerald-300 font-bold cursor-pointer" title="يزيل @ وذكر تليجرام من متن البوست حتى لا يحذفه فلتر المجموعات تلقائياً">
+                        <input type="checkbox" id="fb-gen-group-safe" checked onchange="generateFbManualPost()" class="accent-emerald-500 w-4 h-4">
+                        <span>وضع آمن للمجموعات (بدون @ لمنع الحذف)</span>
+                    </label>
+                </div>
             </div>
 
             <div>
@@ -1984,12 +1990,14 @@ https://safaqat-pi7r.onrender.com/gaza
             const product = document.getElementById('fb-gen-product').value.trim();
             const area = document.getElementById('fb-gen-area').value;
             const includeStore = document.getElementById('fb-gen-store').checked;
+            const groupSafe = document.getElementById('fb-gen-group-safe').checked;
 
             const params = new URLSearchParams({
                 count: Math.min(60, Math.max(3, count || 20)),
                 product,
                 area,
                 include_store: includeStore ? 'true' : 'false',
+                group_safe: groupSafe ? 'true' : 'false',
             });
 
             document.getElementById('fb-gen-output').value = 'جاري تجهيز النص المنسق...';

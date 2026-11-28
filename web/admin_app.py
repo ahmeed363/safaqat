@@ -602,6 +602,7 @@ async def generate_manual_facebook_post(
     product: str = Query(""),
     area: str = Query(""),
     include_store: bool = Query(True),
+    group_safe: bool = Query(True),
     _: bool = Depends(require_admin),
 ):
     """توليد منشور فيسبوك نصي منسق جاهز للنسخ والنشر اليدوي (الكل / حسب سلعة / حسب المدينة)"""
@@ -654,8 +655,9 @@ async def generate_manual_facebook_post(
         }
 
     if len(prod_terms) > 1:
-        # توزيع متوازن بالتناوب بين السلع المختارة (مثلاً: بندورة - موز - خيار)
+        # توزيع متوازن بالتناوب مع منع التكرار المتطابق
         buckets: Dict[str, List[Dict[str, Any]]] = {t: [] for t in prod_terms}
+        seen_keys_bucket = set()
         for r in rows:
             p_name = str(r.get("product_name") or "").strip()
             if is_invalid_product_name(p_name):
@@ -664,10 +666,16 @@ async def generate_manual_facebook_post(
             raw_area_blob = f"{r.get('location', '')} {r.get('store_area', '')} {gen_area}"
             if area_q and area_q != "الكل" and (area_q not in raw_area_blob and gen_area != area_q):
                 continue
+            fmt = _format_fb_item(r, gen_area, p_name)
+            dedup_key = (fmt["product_name"].lower(), fmt["price"], fmt["store_name"] if include_store else fmt["area"])
+            if dedup_key in seen_keys_bucket:
+                continue
             hay = f"{p_name} {r.get('summary_ar') or ''}".lower()
             for t in prod_terms:
                 if t in hay:
-                    buckets[t].append(_format_fb_item(r, gen_area, p_name))
+                    seen_keys_bucket.add(dedup_key)
+                    buckets[t].append(fmt)
+                    break
         items = []
         seen_ids = set()
         idx_per = {t: 0 for t in prod_terms}
@@ -688,6 +696,7 @@ async def generate_manual_facebook_post(
                 break
     else:
         items = []
+        seen_keys = set()
         single_t = prod_terms[0] if prod_terms else ""
         for r in rows:
             p_name = str(r.get("product_name") or "").strip()
@@ -699,7 +708,12 @@ async def generate_manual_facebook_post(
                 continue
             if area_q and area_q != "الكل" and (area_q not in raw_area_blob and gen_area != area_q):
                 continue
-            items.append(_format_fb_item(r, gen_area, p_name))
+            fmt = _format_fb_item(r, gen_area, p_name)
+            dedup_key = (fmt["product_name"].lower(), fmt["price"], fmt["store_name"] if include_store else fmt["area"])
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+            items.append(fmt)
             if len(items) >= count:
                 break
 
@@ -708,30 +722,37 @@ async def generate_manual_facebook_post(
     prod_display = "، ".join(prod_terms_orig)
 
     if prod_display and area_q and area_q != "الكل":
-        header = f"🔍 أرخص أسعار ({prod_display}) في {area_q} اليوم ({date_ar}) ⚡👇"
+        header = f"أسعار ({prod_display}) في {area_q} اليوم ({date_ar}):"
     elif prod_display:
-        header = f"🛒 مقارنة أسعار ({prod_display}) اليوم في محلات قطاع غزة ({date_ar}) ⚡👇"
+        header = f"مقارنة أسعار ({prod_display}) في محلات غزة اليوم ({date_ar}):"
     elif area_q and area_q != "الكل":
-        header = f"📍 أقوى {len(items)} عروض وأسعار اليوم في {area_q} ({date_ar}) 🔥👇"
+        header = f"أسعار وعروض اليوم في {area_q} ({date_ar}):"
     else:
-        header = f"🔥 أحدث {len(items)} عرض وأرخص الأسعار في أسواق غزة اليوم ({date_ar}) ⚡👇"
+        header = f"تحديث أسعار أبرز {len(items)} عرض في أسواق غزة اليوم ({date_ar}):"
 
+    single_area = bool(area_q and area_q != "الكل")
     lines = []
-    for idx, it in enumerate(items, 1):
-        store_part = f" — 🏪 {it['store_name']}" if include_store else ""
-        lines.append(f"{idx}) 🔹 {it['product_name']}: {it['price']} {it['currency']}{store_part} (📍 {it['area']})")
+    for it in items:
+        store_part = f" - {it['store_name']}" if include_store else ""
+        area_part = "" if single_area else f" ({it['area']})"
+        lines.append(f"• {it['product_name']}: {it['price']} {it['currency']}{store_part}{area_part}")
 
     body_lines = "\n".join(lines) if lines else "لا توجد عروض مطابقة لهذا البحث حالياً — جرّب تعديل اسم السلعة أو اختيار كل المدن."
 
-    post_text = (
-        f"{header}\n\n"
-        f"{body_lines}\n\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
-        f"📲 للمزيد من الأسعار الحية لحظة بلحظة وتفعيل تنبيهات نزول الأسعار، انضم لقناتنا على تليجرام:\n"
-        f"📢 القناة: @gaza_safaqat\n"
-        f"🤖 البوت الذكي: @gaza_safaqat_bot\n"
-        f"👇 أو افتح رابط دليل الأسعار المباشر في أول تعليق!"
-    )
+    if group_safe:
+        closing = (
+            "للمزيد من الأسعار اليومية في كافة المحافظات أو الاستفسار عن أي سلعة، "
+            "شوفوا صفحتنا «رادار صفقات غزة» أو اسألوا في التعليقات."
+        )
+    else:
+        closing = (
+            "📲 للمزيد من الأسعار الحية لحظة بلحظة وتفعيل تنبيهات نزول الأسعار، انضم لقناتنا على تليجرام:\n"
+            "📢 القناة: @gaza_safaqat\n"
+            "🤖 البوت الذكي: @gaza_safaqat_bot\n"
+            "👇 أو افتح رابط دليل الأسعار المباشر في أول تعليق!"
+        )
+
+    post_text = f"{header}\n\n{body_lines}\n\n{closing}"
 
     first_comment = (
         "🌐 دليل الأسعار الحي (ابحث عن أي سلعة مجاناً):\n"
