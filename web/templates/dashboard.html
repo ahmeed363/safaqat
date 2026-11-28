@@ -715,8 +715,8 @@
                     <input type="number" id="fb-gen-count" value="20" min="3" max="60" onchange="generateFbManualPost()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white font-bold focus:outline-none focus:border-blue-500">
                 </div>
                 <div>
-                    <label class="block text-xs font-bold text-slate-300 mb-1">تصفية حسب سلعة (اختياري):</label>
-                    <input type="text" id="fb-gen-product" placeholder="مثال: دجاج، زيت، سكر..." oninput="debouncedFbGen()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500">
+                    <label class="block text-xs font-bold text-slate-300 mb-1">سلعة أو أكثر (افصل بـ - مثل: بندورة - موز - خيار):</label>
+                    <input type="text" id="fb-gen-product" placeholder="مثال: بندورة - موز - خيار" oninput="debouncedFbGen(); syncFbQuickChips()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500">
                 </div>
                 <div>
                     <label class="block text-xs font-bold text-slate-300 mb-1">تصفية حسب المدينة:</label>
@@ -732,16 +732,20 @@
             </div>
 
             <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div class="flex flex-wrap items-center gap-1.5">
-                    <span class="text-slate-400 font-bold">اختصارات سريعة:</span>
-                    <button onclick="setFbProductQuick('')" class="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold">الكل</button>
-                    <button onclick="setFbProductQuick('دجاج')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">دجاج</button>
-                    <button onclick="setFbProductQuick('زيت')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">زيت</button>
-                    <button onclick="setFbProductQuick('سكر')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">سكر</button>
-                    <button onclick="setFbProductQuick('جبنة')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">جبنة</button>
-                    <button onclick="setFbProductQuick('سمك')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">سمك</button>
-                    <button onclick="setFbProductQuick('منظف')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">منظفات</button>
-                    <button onclick="setFbProductQuick('بن')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">بن وقهوة</button>
+                <div class="flex flex-wrap items-center gap-1.5" id="fb-quick-chips">
+                    <span class="text-slate-400 font-bold">اختر أكثر من صنف:</span>
+                    <button onclick="setFbProductQuick('')" class="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold">الكل (مسح)</button>
+                    <button data-kw="بندورة" onclick="setFbProductQuick('بندورة')" class="fb-chip px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">بندورة</button>
+                    <button data-kw="خيار" onclick="setFbProductQuick('خيار')" class="fb-chip px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">خيار</button>
+                    <button data-kw="موز" onclick="setFbProductQuick('موز')" class="fb-chip px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">موز</button>
+                    <button data-kw="بطاطا" onclick="setFbProductQuick('بطاطا')" class="fb-chip px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">بطاطا</button>
+                    <button data-kw="دجاج" onclick="setFbProductQuick('دجاج')" class="fb-chip px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">دجاج</button>
+                    <button data-kw="زيت" onclick="setFbProductQuick('زيت')" class="fb-chip px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">زيت</button>
+                    <button data-kw="سكر" onclick="setFbProductQuick('سكر')" class="fb-chip px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">سكر</button>
+                    <button data-kw="جبنة" onclick="setFbProductQuick('جبنة')" class="fb-chip px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">جبنة</button>
+                    <button data-kw="سمك" onclick="setFbProductQuick('سمك')" class="fb-chip px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">سمك</button>
+                    <button data-kw="منظف" onclick="setFbProductQuick('منظف')" class="fb-chip px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">منظفات</button>
+                    <button data-kw="بن" onclick="setFbProductQuick('بن')" class="fb-chip px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold">بن وقهوة</button>
                 </div>
                 <label class="inline-flex items-center gap-2 text-slate-200 font-bold cursor-pointer">
                     <input type="checkbox" id="fb-gen-store" checked onchange="generateFbManualPost()" class="accent-blue-500 w-4 h-4">
@@ -1949,8 +1953,29 @@ https://safaqat-pi7r.onrender.com/gaza
             document.getElementById('fb-text-modal').classList.add('hidden');
         }
 
+        function syncFbQuickChips() {
+            const raw = document.getElementById('fb-gen-product').value || '';
+            const terms = new Set(raw.split(/[-،,/+\n]+/).map(s => s.trim()).filter(Boolean));
+            document.querySelectorAll('.fb-chip').forEach(btn => {
+                const active = terms.has(btn.dataset.kw);
+                btn.className = active
+                    ? 'fb-chip px-2.5 py-1 rounded-lg bg-emerald-600 text-white border border-emerald-400 font-black transition'
+                    : 'fb-chip px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-bold transition';
+            });
+        }
+
         function setFbProductQuick(kw) {
-            document.getElementById('fb-gen-product').value = kw;
+            const input = document.getElementById('fb-gen-product');
+            if (!kw) {
+                input.value = '';
+            } else {
+                const terms = input.value.split(/[-،,/+\n]+/).map(s => s.trim()).filter(Boolean);
+                const idx = terms.indexOf(kw);
+                if (idx >= 0) terms.splice(idx, 1);
+                else terms.push(kw);
+                input.value = terms.join(' - ');
+            }
+            syncFbQuickChips();
             generateFbManualPost();
         }
 

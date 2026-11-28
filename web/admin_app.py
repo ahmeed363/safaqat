@@ -605,10 +605,15 @@ async def generate_manual_facebook_post(
     _: bool = Depends(require_admin),
 ):
     """توليد منشور فيسبوك نصي منسق جاهز للنسخ والنشر اليدوي (الكل / حسب سلعة / حسب المدينة)"""
+    import re
     from core.ai_evaluator import is_invalid_product_name
     from core.digest_scheduler import get_gaza_now, MONTHS_AR
 
-    prod_q = str(product or "").strip().lower()
+    raw_prod = str(product or "").strip()
+    prod_terms_orig = [t.strip() for t in re.split(r"[-،,/+\n]+", raw_prod) if len(t.strip()) >= 2]
+    if not prod_terms_orig and len(raw_prod) >= 1:
+        prod_terms_orig = [raw_prod]
+    prod_terms = [t.lower() for t in prod_terms_orig]
     area_q = str(area or "").strip()
 
     with db.get_connection() as conn:
@@ -627,23 +632,11 @@ async def generate_manual_facebook_post(
             END ASC,
             COALESCE(d.creation_time, 0) DESC,
             d.id DESC
-        LIMIT 500
+        LIMIT 800
         """)
         rows = [dict(r) for r in cursor.fetchall()]
 
-    items = []
-    for r in rows:
-        p_name = str(r.get("product_name") or "").strip()
-        if is_invalid_product_name(p_name):
-            continue
-        gen_area = _extract_general_area(r.get("location", ""), r.get("store_area", ""))
-        raw_area_blob = f"{r.get('location', '')} {r.get('store_area', '')} {gen_area}"
-
-        if prod_q and prod_q not in p_name.lower() and prod_q not in str(r.get("summary_ar") or "").lower():
-            continue
-        if area_q and area_q != "الكل" and (area_q not in raw_area_blob and gen_area != area_q):
-            continue
-
+    def _format_fb_item(r: Dict[str, Any], gen_area: str, p_name: str) -> Dict[str, Any]:
         curr_raw = str(r.get("currency") or "ILS").upper()
         curr_label = "شيكل" if curr_raw in ("ILS", "NIS", "SHEKEL", "شيكل") else ("$" if curr_raw in ("USD", "دولار") else curr_raw)
         try:
@@ -651,26 +644,73 @@ async def generate_manual_facebook_post(
             p_str = str(int(p_val)) if p_val.is_integer() else f"{p_val:.1f}".rstrip("0").rstrip(".")
         except Exception:
             p_str = str(r.get("price", ""))
-
-        store_nm = str(r.get("store_name") or "متجر معتمد").strip()
-        items.append({
+        return {
             "id": r["id"],
             "product_name": p_name,
             "price": p_str,
             "currency": curr_label,
             "area": gen_area,
-            "store_name": store_nm,
-        })
-        if len(items) >= count:
-            break
+            "store_name": str(r.get("store_name") or "متجر معتمد").strip(),
+        }
+
+    if len(prod_terms) > 1:
+        # توزيع متوازن بالتناوب بين السلع المختارة (مثلاً: بندورة - موز - خيار)
+        buckets: Dict[str, List[Dict[str, Any]]] = {t: [] for t in prod_terms}
+        for r in rows:
+            p_name = str(r.get("product_name") or "").strip()
+            if is_invalid_product_name(p_name):
+                continue
+            gen_area = _extract_general_area(r.get("location", ""), r.get("store_area", ""))
+            raw_area_blob = f"{r.get('location', '')} {r.get('store_area', '')} {gen_area}"
+            if area_q and area_q != "الكل" and (area_q not in raw_area_blob and gen_area != area_q):
+                continue
+            hay = f"{p_name} {r.get('summary_ar') or ''}".lower()
+            for t in prod_terms:
+                if t in hay:
+                    buckets[t].append(_format_fb_item(r, gen_area, p_name))
+        items = []
+        seen_ids = set()
+        idx_per = {t: 0 for t in prod_terms}
+        while len(items) < count:
+            added_any = False
+            for t in prod_terms:
+                while idx_per[t] < len(buckets[t]):
+                    cand = buckets[t][idx_per[t]]
+                    idx_per[t] += 1
+                    if cand["id"] not in seen_ids:
+                        seen_ids.add(cand["id"])
+                        items.append(cand)
+                        added_any = True
+                        break
+                if len(items) >= count:
+                    break
+            if not added_any:
+                break
+    else:
+        items = []
+        single_t = prod_terms[0] if prod_terms else ""
+        for r in rows:
+            p_name = str(r.get("product_name") or "").strip()
+            if is_invalid_product_name(p_name):
+                continue
+            gen_area = _extract_general_area(r.get("location", ""), r.get("store_area", ""))
+            raw_area_blob = f"{r.get('location', '')} {r.get('store_area', '')} {gen_area}"
+            if single_t and single_t not in p_name.lower() and single_t not in str(r.get("summary_ar") or "").lower():
+                continue
+            if area_q and area_q != "الكل" and (area_q not in raw_area_blob and gen_area != area_q):
+                continue
+            items.append(_format_fb_item(r, gen_area, p_name))
+            if len(items) >= count:
+                break
 
     now_gaza = get_gaza_now()
     date_ar = f"{now_gaza.day} {MONTHS_AR.get(now_gaza.month, '')}"
+    prod_display = "، ".join(prod_terms_orig)
 
-    if prod_q and area_q and area_q != "الكل":
-        header = f"🔍 أرخص أسعار ({product.strip()}) في {area_q} اليوم ({date_ar}) ⚡👇"
-    elif prod_q:
-        header = f"🛒 مقارنة أسعار ({product.strip()}) اليوم في محلات قطاع غزة ({date_ar}) ⚡👇"
+    if prod_display and area_q and area_q != "الكل":
+        header = f"🔍 أرخص أسعار ({prod_display}) في {area_q} اليوم ({date_ar}) ⚡👇"
+    elif prod_display:
+        header = f"🛒 مقارنة أسعار ({prod_display}) اليوم في محلات قطاع غزة ({date_ar}) ⚡👇"
     elif area_q and area_q != "الكل":
         header = f"📍 أقوى {len(items)} عروض وأسعار اليوم في {area_q} ({date_ar}) 🔥👇"
     else:
