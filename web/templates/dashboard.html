@@ -352,6 +352,10 @@
                         </button>
                     </div>
                     <div id="analytics-visits-list" class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center text-xs">جاري التحميل...</div>
+                    <div class="pt-2 border-t border-slate-700/60">
+                        <p class="text-[11px] font-bold text-amber-300 mb-2">💬 نقرات الواتساب والاتصال المباشر للشركاء المعتمدين:</p>
+                        <div id="analytics-partner-clicks" class="flex flex-wrap gap-2 text-xs text-slate-400">لا توجد نقرات مسجلة بعد.</div>
+                    </div>
                 </div>
             </div>
 
@@ -1806,6 +1810,11 @@ https://safaqat-pi7r.onrender.com/gaza
                             <td class="p-3 text-slate-400">${(v.created_at || '').slice(0, 16)}</td>
                         </tr>`).join('')
                     : '<tr><td colspan="4" class="p-6 text-center text-slate-500">لا توجد زيارات مسجلة للبوت بعد التحديث.</td></tr>';
+
+                const pClicks = analytics.partner_clicks || [];
+                document.getElementById('analytics-partner-clicks').innerHTML = pClicks.length
+                    ? pClicks.map(p => `<span class="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-200 font-bold">⭐ ${p.store_name}: <span class="text-emerald-300">${p.cnt} نقرة</span></span>`).join('')
+                    : '<span class="text-slate-500">ستظهر هنا نقرات الزبائن على واتساب الشركاء المعتمدين.</span>';
 
                 const tbody = document.getElementById('submissions-table-body');
                 tbody.innerHTML = subs.length ? subs.map(m => `

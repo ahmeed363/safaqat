@@ -740,6 +740,16 @@ class DatabaseManager:
             """, (since,))
             search_by_platform = {r[0]: r[1] for r in cursor.fetchall()}
 
+            cursor.execute("""
+                SELECT value AS store_name, COUNT(*) AS cnt
+                FROM analytics_events
+                WHERE event_type = 'partner_click' AND created_at >= datetime('now', ?)
+                GROUP BY value
+                ORDER BY cnt DESC
+                LIMIT 20
+            """, (since,))
+            partner_clicks = [dict(r) for r in cursor.fetchall()]
+
             cursor.execute("SELECT COUNT(*) FROM merchant_submissions WHERE status = 'pending'")
             pending_submissions = cursor.fetchone()[0]
 
@@ -757,6 +767,7 @@ class DatabaseManager:
             "bot_visits_by_ref": bot_visits_by_ref,
             "recent_bot_visitors": recent_bot_visitors,
             "search_by_platform": search_by_platform,
+            "partner_clicks": partner_clicks,
             "pending_submissions": pending_submissions,
         }
 

@@ -171,6 +171,10 @@ class MerchantSubmitPayload(BaseModel):
 class PublicTrackSearchPayload(BaseModel):
     query: str
 
+class PartnerClickPayload(BaseModel):
+    store_name: str
+    deal_id: Optional[int] = 0
+
 # --- Web Endpoints ---
 
 @app.api_route("/login", methods=["GET", "HEAD"], response_class=HTMLResponse)
@@ -277,6 +281,14 @@ async def track_public_search(payload: PublicTrackSearchPayload):
         db.log_analytics_event("search", q, source="web")
     return {"status": "ok"}
 
+@app.post("/api/public/partner_click")
+async def track_partner_click(payload: PartnerClickPayload):
+    """تسجيل نقرات التواصل مع الشركاء المعتمدين لإثبات العائد للتاجر"""
+    sname = str(payload.store_name or "").strip()
+    if sname:
+        db.log_analytics_event("partner_click", sname, source=str(payload.deal_id or ""))
+    return {"status": "ok"}
+
 @app.post("/api/public/submit_deal")
 async def submit_merchant_deal(payload: MerchantSubmitPayload):
     """استلام عرض تاجر جديد وحفظه للمراجعة مع تنبيه الإدارة على تليجرام"""
@@ -317,9 +329,43 @@ def _extract_general_area(raw_loc: str, store_area: str = "") -> str:
     from core.digest_scheduler import extract_general_area
     return extract_general_area(raw_loc, store_area)
 
+def _normalize_whatsapp_phone(raw_phone: str) -> tuple[str, str]:
+    """تطبيع رقم الجوال للعرض المحلي ولرابط واتساب المباشر"""
+    import re
+    arabic_digits = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+    s = str(raw_phone or "").translate(arabic_digits)
+    # أخذ أول رقم عند وجود أكثر من رقم مفصول بفاصلة
+    first_part = re.split(r"[,،/|\n]", s)[0]
+    digits = re.sub(r"\D", "", first_part)
+    if not digits or len(digits) < 7:
+        return "", ""
+    if digits.startswith("00"):
+        digits = digits[2:]
+    if digits.startswith("05") and len(digits) == 10:
+        return digits, "970" + digits[1:]
+    if digits.startswith("970") or digits.startswith("972"):
+        local = "0" + digits[3:] if len(digits) >= 12 else digits
+        return local, digits
+    return digits, digits
+
+
+def _is_fresh_deal(post_time_text: str, creation_time: Any) -> bool:
+    """تحديد هل العرض حديث (اليوم أو أمس أو خلال 48 ساعة)"""
+    pt = str(post_time_text or "")
+    if any(k in pt for k in ("اليوم", "أمس", "ساعة", "ساعات", "دقيقة", "دقائق", "الآن")):
+        return True
+    try:
+        ct = int(creation_time or 0)
+        if ct > 0 and (time.time() - ct) <= 48 * 3600:
+            return True
+    except Exception:
+        pass
+    return False
+
+
 @app.get("/api/public/deals")
 async def get_public_deals(limit: int = Query(120, ge=10, le=200)):
-    """جلب أحدث الصفقات للعرض العام مع إخفاء اسم المتجر وحساب مؤشر التوفير الحقيقي"""
+    """جلب أحدث الصفقات للعرض العام: فتح اسم وواتساب الشريك المعتمد، وإخفاء غير الشريك"""
     from core.ai_evaluator import is_invalid_product_name
     from core.price_insights import compute_price_insight
     with db.get_connection() as conn:
@@ -331,6 +377,7 @@ async def get_public_deals(limit: int = Query(120, ge=10, le=200)):
 
         cursor.execute("""
         SELECT d.id, d.product_name, d.price, d.currency, d.location, d.post_time_text, d.creation_time,
+               d.phone_contact, s.name as store_name, s.phone as store_phone,
                s.city_area as store_area, s.category as store_category, COALESCE(s.is_partner, 0) as is_partner
         FROM deals d
         LEFT JOIN stores s ON d.store_id = s.id
@@ -362,6 +409,10 @@ async def get_public_deals(limit: int = Query(120, ge=10, le=200)):
             p_str = str(r.get("price", ""))
 
         insight = compute_price_insight(p_name, r.get("price"), curr_raw, rows, deal_id=r["id"])
+        is_partner = bool(r.get("is_partner", 0))
+        phone_disp, phone_wa = ("", "")
+        if is_partner:
+            phone_disp, phone_wa = _normalize_whatsapp_phone(r.get("store_phone") or r.get("phone_contact") or "")
 
         public_deals.append({
             "id": r["id"],
@@ -371,7 +422,11 @@ async def get_public_deals(limit: int = Query(120, ge=10, le=200)):
             "area": _extract_general_area(r.get("location", ""), r.get("store_area", "")),
             "post_time_text": r.get("post_time_text") or "اليوم",
             "category": r.get("store_category") or "عام",
-            "is_partner": bool(r.get("is_partner", 0)),
+            "is_partner": is_partner,
+            "store_name": (r.get("store_name") or "") if is_partner else None,
+            "phone": phone_disp if is_partner else "",
+            "whatsapp": phone_wa if is_partner else "",
+            "is_fresh": _is_fresh_deal(r.get("post_time_text", ""), r.get("creation_time")),
             "drop_pct": insight["drop_pct"] if insight else None,
             "avg_price": insight["avg_price"] if insight else None,
         })
