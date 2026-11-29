@@ -779,31 +779,93 @@ def _safe_unlink(path: str):
         pass
 
 
-@app.get("/api/reel/download")
-async def download_daily_reel(background_tasks: BackgroundTasks, _: bool = Depends(require_admin)):
-    """توليد وتحميل فيديو ريلز عمودي لأسعار اليوم (1080×1920 MP4)"""
+# --- Reel background job state ---
+_reel_job: Dict[str, Any] = {"status": "idle", "path": None, "error": None}
+_reel_lock = None  # Created lazily inside the event loop
+
+async def _get_reel_lock():
+    global _reel_lock
+    if _reel_lock is None:
+        _reel_lock = asyncio.Lock()
+    return _reel_lock
+
+async def _reel_generate_bg():
+    """Background coroutine: generate reel video and update _reel_job state"""
+    import logging
     import tempfile
     from core.reel_generator import generate_daily_reel_video
-
-    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tf:
+    logger = logging.getLogger("reel_api")
+    
+    # Clean previous file
+    if _reel_job.get("path") and os.path.exists(_reel_job["path"]):
+        _safe_unlink(_reel_job["path"])
+    
+    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False, dir=tempfile.gettempdir()) as tf:
         out_path = tf.name
+    
+    _reel_job["status"] = "generating"
+    _reel_job["path"] = out_path
+    _reel_job["error"] = None
+    
     try:
+        logger.info(f"[reel bg] بداية التوليد -> {out_path}")
         await asyncio.to_thread(generate_daily_reel_video, out_path)
+        _reel_job["status"] = "ready"
+        logger.info(f"[reel bg] تم التوليد بنجاح: {os.path.getsize(out_path)} bytes")
     except Exception as e:
+        logger.error(f"[reel bg] فشل التوليد: {e}")
+        _reel_job["status"] = "error"
+        _reel_job["error"] = f"{type(e).__name__}: {e}"
         _safe_unlink(out_path)
-        raise HTTPException(status_code=500, detail=f"تعذر توليد الفيديو: {e}")
+        _reel_job["path"] = None
 
-    background_tasks.add_task(_safe_unlink, out_path)
+
+@app.post("/api/reel/start")
+async def start_reel_generation(_: bool = Depends(require_admin)):
+    """بدء توليد الفيديو في الخلفية (بدون انتظار) - يعود فوراً"""
+    lock = await _get_reel_lock()
+    if lock.locked():
+        return {"status": _reel_job["status"], "message": "التوليد قيد التنفيذ بالفعل"}
+    
+    async def run():
+        async with lock:
+            await _reel_generate_bg()
+    
+    asyncio.create_task(run())
+    return {"status": "generating", "message": "بدأ توليد الفيديو في الخلفية..."}
+
+
+@app.get("/api/reel/status")
+async def reel_status(_: bool = Depends(require_admin)):
+    """فحص حالة توليد الفيديو"""
+    result = {"status": _reel_job["status"]}
+    if _reel_job["status"] == "error":
+        result["error"] = _reel_job.get("error", "خطأ غير معروف")
+    if _reel_job["status"] == "ready" and _reel_job.get("path") and os.path.exists(_reel_job["path"]):
+        result["size_kb"] = round(os.path.getsize(_reel_job["path"]) / 1024)
+    return result
+
+
+@app.get("/api/reel/download")
+async def download_daily_reel(background_tasks: BackgroundTasks, _: bool = Depends(require_admin)):
+    """تحميل الفيديو الجاهز (يجب استدعاء /api/reel/start أولاً)"""
+    if _reel_job["status"] != "ready" or not _reel_job.get("path") or not os.path.exists(_reel_job.get("path", "")):
+        raise HTTPException(status_code=404, detail="الفيديو غير جاهز بعد. استخدم /api/reel/start أولاً ثم انتظر")
+    
+    out_path = _reel_job["path"]
+    # لا نحذف الملف مباشرة - نبقيه لحين الطلب التالي
     return FileResponse(out_path, media_type="video/mp4", filename="safaqat_reel_today.mp4")
 
 
 @app.post("/api/reel/send_telegram")
 async def send_daily_reel_to_telegram(target: str = Query("channel"), _: bool = Depends(require_admin)):
-    """توليد وإرسال فيديو ريلز اليوم مباشرة إلى قناة تليجرام أو الإدارة"""
-    import tempfile
+    """إرسال فيديو ريلز اليوم الجاهز إلى قناة تليجرام أو الإدارة"""
     import httpx
-    from core.reel_generator import generate_daily_reel_video
     from core.digest_scheduler import get_gaza_now, MONTHS_AR
+
+    # التحقق أن الفيديو جاهز
+    if _reel_job["status"] != "ready" or not _reel_job.get("path") or not os.path.exists(_reel_job.get("path", "")):
+        raise HTTPException(status_code=400, detail="يجب توليد الفيديو أولاً وانتظار اكتماله قبل الإرسال")
 
     token = settings.TELEGRAM_BOT_TOKEN
     if not token:
@@ -817,11 +879,8 @@ async def send_daily_reel_to_telegram(target: str = Query("channel"), _: bool = 
     if not chat_id:
         raise HTTPException(status_code=400, detail="معرف الوجهة غير مضبوط")
 
-    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tf:
-        out_path = tf.name
-
+    out_path = _reel_job["path"]
     try:
-        await asyncio.to_thread(generate_daily_reel_video, out_path)
         now_gaza = get_gaza_now()
         date_ar = f"{now_gaza.day} {MONTHS_AR.get(now_gaza.month, '')} {now_gaza.year}"
         caption = (
@@ -848,8 +907,10 @@ async def send_daily_reel_to_telegram(target: str = Query("channel"), _: bool = 
         if res.status_code != 200 or not data.get("ok"):
             raise HTTPException(status_code=500, detail=f"خطأ تليجرام: {data}")
         return {"status": "ok", "message": f"تم إرسال فيديو ريلز اليوم إلى {chat_id} بنجاح! 🎬", "message_id": data["result"]["message_id"]}
-    finally:
-        _safe_unlink(out_path)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"خطأ أثناء الإرسال: {type(e).__name__}: {e}")
 
 @app.get("/api/analytics")
 async def get_analytics_endpoint(days: int = Query(7, ge=1, le=90), _: bool = Depends(require_admin)):

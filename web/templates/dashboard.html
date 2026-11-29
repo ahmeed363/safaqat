@@ -2078,10 +2078,39 @@ https://safaqat-pi7r.onrender.com/gaza
         async function downloadDailyReel(btn) {
             const orig = btn.innerHTML;
             btn.disabled = true;
-            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>جاري توليد الفيديو...</span>';
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>جاري بدء التوليد...</span>';
             try {
+                // 1) بدء التوليد في الخلفية
+                const startRes = await fetch('/api/reel/start', { method: 'POST' });
+                if (!startRes.ok) {
+                    const d = await startRes.json().catch(() => ({}));
+                    throw new Error(d.detail || 'فشل بدء التوليد');
+                }
+                
+                // 2) polling كل 3 ثوانٍ حتى يجهز
+                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>جاري توليد الفيديو (قد يستغرق 30-60 ثانية)...</span>';
+                let ready = false;
+                for (let i = 0; i < 40; i++) { // max ~2 دقيقة
+                    await new Promise(r => setTimeout(r, 3000));
+                    const statusRes = await fetch('/api/reel/status');
+                    const statusData = await statusRes.json();
+                    
+                    if (statusData.status === 'ready') {
+                        ready = true;
+                        break;
+                    } else if (statusData.status === 'error') {
+                        throw new Error(statusData.error || 'فشل توليد الفيديو');
+                    }
+                    // still generating...
+                    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>جاري التوليد... (' + ((i+1)*3) + ' ثانية)</span>';
+                }
+                
+                if (!ready) throw new Error('انتهت المهلة - التوليد يستغرق وقتاً طويلاً');
+                
+                // 3) تحميل الفيديو الجاهز
+                btn.innerHTML = '<i class="fa-solid fa-download"></i> <span>جاري التحميل...</span>';
                 const res = await fetch('/api/reel/download');
-                if (!res.ok) throw new Error('تعذر توليد الفيديو على السيرفر');
+                if (!res.ok) throw new Error('تعذر تحميل الفيديو');
                 const blob = await res.blob();
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
@@ -2091,19 +2120,43 @@ https://safaqat-pi7r.onrender.com/gaza
                 a.click();
                 a.remove();
                 URL.revokeObjectURL(url);
+                btn.innerHTML = '<i class="fa-solid fa-check text-emerald-300"></i> <span>تم التحميل بنجاح!</span>';
+                setTimeout(() => { btn.innerHTML = orig; }, 3000);
+                return; // skip finally reset
             } catch (e) {
                 alert('خطأ: ' + e.message);
             } finally {
                 btn.disabled = false;
-                btn.innerHTML = orig;
+                if (!btn.innerHTML.includes('تم التحميل')) btn.innerHTML = orig;
             }
         }
 
         async function sendDailyReelTelegram(btn) {
             const orig = btn.innerHTML;
             btn.disabled = true;
-            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>جاري التوليد والإرسال...</span>';
+            
             try {
+                // أولاً: تأكد الفيديو جاهز
+                const statusRes = await fetch('/api/reel/status');
+                const statusData = await statusRes.json();
+                
+                if (statusData.status !== 'ready') {
+                    // بدء التوليد أولاً
+                    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>جاري توليد الفيديو أولاً...</span>';
+                    await fetch('/api/reel/start', { method: 'POST' });
+                    
+                    for (let i = 0; i < 40; i++) {
+                        await new Promise(r => setTimeout(r, 3000));
+                        const s = await fetch('/api/reel/status');
+                        const d = await s.json();
+                        if (d.status === 'ready') break;
+                        if (d.status === 'error') throw new Error(d.error || 'فشل التوليد');
+                        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>توليد... (' + ((i+1)*3) + 'ث)</span>';
+                    }
+                }
+                
+                // إرسال الفيديو الجاهز
+                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>جاري الإرسال لتليجرام...</span>';
                 const res = await fetch('/api/reel/send_telegram?target=channel', { method: 'POST' });
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.detail || 'فشل الإرسال');

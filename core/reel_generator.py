@@ -1,3 +1,4 @@
+import logging
 import math
 import os
 import shutil
@@ -22,8 +23,10 @@ from core.digest_scheduler import (
 from core.price_insights import compute_price_insight
 from database.db_manager import db
 
+logger = logging.getLogger(__name__)
+
 W, H = 1080, 1920
-FPS = 30
+FPS = 24  # 24 بدل 30 لتقليل عدد الفريمات وتسريع التوليد
 
 
 def _ease_out_cubic(t: float) -> float:
@@ -229,12 +232,18 @@ def _get_ffmpeg_exe() -> str:
     """إرجاع مسار ffmpeg من النظام أو من حزمة imageio-ffmpeg المدمجة على Render"""
     sys_ff = shutil.which("ffmpeg")
     if sys_ff:
+        logger.info(f"ffmpeg found at system path: {sys_ff}")
         return sys_ff
     try:
         import imageio_ffmpeg
-        return imageio_ffmpeg.get_ffmpeg_exe()
-    except Exception:
-        return "ffmpeg"
+        path = imageio_ffmpeg.get_ffmpeg_exe()
+        logger.info(f"ffmpeg found via imageio-ffmpeg: {path}")
+        return path
+    except Exception as e:
+        logger.warning(f"imageio-ffmpeg fallback failed: {e}")
+    # آخر محاولة - ممكن يكون في PATH بدون shutil.which
+    logger.warning("ffmpeg not found - using bare 'ffmpeg' command")
+    return "ffmpeg"
 
 
 def generate_daily_reel_video(
@@ -244,10 +253,15 @@ def generate_daily_reel_video(
     stores_count: Optional[int] = None,
 ) -> str:
     """توليد فيديو ريلز عمودي احترافي (1080×1920 MP4) لأسعار اليوم"""
+    import gc
+    logger.info("=== بداية توليد فيديو الريلز ===")
+
     if deals is None:
         deals = fetch_today_reel_deals(limit=6)
     if not deals:
         raise ValueError("لا توجد صفقات كافية لتوليد الفيديو")
+
+    logger.info(f"عدد الصفقات المختارة: {len(deals)}")
 
     if stores_count is None:
         try:
@@ -262,8 +276,20 @@ def generate_daily_reel_video(
         now_gaza = get_gaza_now()
         date_ar = f"{now_gaza.day} {MONTHS_AR.get(now_gaza.month, '')} {now_gaza.year}"
 
+    # التحقق من وجود ffmpeg قبل البدء
+    ffmpeg_exe = _get_ffmpeg_exe()
+    try:
+        result = subprocess.run([ffmpeg_exe, "-version"], capture_output=True, timeout=10)
+        logger.info(f"ffmpeg version check: return code {result.returncode}")
+    except FileNotFoundError:
+        raise RuntimeError(f"ffmpeg غير موجود في المسار: {ffmpeg_exe} - يرجى تثبيت ffmpeg على السيرفر")
+    except Exception as e:
+        logger.warning(f"ffmpeg version check warning: {e}")
+
     fonts = _load_reel_fonts()
+    logger.info("تم تحميل الخطوط بنجاح")
     base_bg = _make_base_background()
+    logger.info("تم توليد الخلفية")
 
     intro_sec = 2.6
     slide_sec = 2.5
@@ -271,6 +297,8 @@ def generate_daily_reel_video(
     n_deals = len(deals)
     total_sec = intro_sec + n_deals * slide_sec + outro_sec
     total_frames = int(round(total_sec * FPS))
+
+    logger.info(f"إجمالي: {total_sec:.1f} ثانية، {total_frames} فريم @ {FPS} fps")
 
     slide_times = [intro_sec + i * slide_sec for i in range(n_deals)] + [intro_sec + n_deals * slide_sec]
 
@@ -280,17 +308,20 @@ def generate_daily_reel_video(
 
     try:
         _synthesize_reel_audio(wav_path, total_sec, slide_times)
+        logger.info("تم توليد الصوت")
+
         cmd = [
-            _get_ffmpeg_exe(), "-y",
+            ffmpeg_exe, "-y",
             "-f", "rawvideo", "-vcodec", "rawvideo",
             "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
             "-i", "-",
             "-i", wav_path,
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "21",
-            "-c:a", "aac", "-b:a", "128k",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-crf", "23",
+            "-c:a", "aac", "-b:a", "96k",
             "-shortest", "-movflags", "+faststart",
             output_mp4_path,
         ]
+        logger.info(f"أمر ffmpeg: {' '.join(cmd[:6])}...")
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
         for f_idx in range(total_frames):
@@ -415,11 +446,22 @@ def generate_daily_reel_video(
             rgb_bytes = frame.convert("RGB").tobytes()
             proc.stdin.write(rgb_bytes)
 
+            # تحرير الذاكرة كل 50 فريم
+            if f_idx % 50 == 0:
+                gc.collect()
+                if f_idx > 0:
+                    logger.info(f"  تم توليد {f_idx}/{total_frames} فريم...")
+
         proc.stdin.close()
+        logger.info("تم إرسال جميع الفريمات لـ ffmpeg، بانتظار الإنتهاء...")
         stderr = proc.stderr.read().decode("utf-8", errors="ignore")
         ret = proc.wait()
         if ret != 0:
+            logger.error(f"ffmpeg failed ({ret}): {stderr[-600:]}")
             raise RuntimeError(f"ffmpeg failed ({ret}): {stderr[-400:]}")
+        
+        file_size = os.path.getsize(output_mp4_path) if os.path.exists(output_mp4_path) else 0
+        logger.info(f"=== تم توليد الفيديو بنجاح: {file_size / 1024:.0f} KB ===")
     finally:
         if os.path.exists(wav_path):
             try:
