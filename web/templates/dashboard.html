@@ -178,6 +178,10 @@
                         <i class="fa-brands fa-facebook"></i>
                         منشور فيسبوك يدوي
                     </button>
+                    <button onclick="openReelModal()" class="px-4 py-2 rounded-lg bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 text-white font-black text-xs flex items-center gap-2 transition shadow-md shadow-rose-600/25 whitespace-nowrap">
+                        <i class="fa-solid fa-clapperboard"></i>
+                        فيديو ريلز اليوم
+                    </button>
                     <button onclick="openCustomTestModal()" class="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center gap-2 transition shadow-sm whitespace-nowrap">
                         <i class="fa-solid fa-paper-plane"></i>
                         تجربة صفقة جديدة
@@ -782,6 +786,43 @@
                     <span>نسخ أول تعليق</span>
                 </button>
                 <button onclick="closeFbTextModal()" class="py-2.5 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-bold transition">إغلاق</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- DAILY REEL VIDEO MODAL -->
+    <div id="reel-modal" class="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-6 hidden overflow-y-auto">
+        <div class="bg-slate-800 border border-slate-700 rounded-2xl max-w-2xl w-full p-5 sm:p-6 space-y-4 shadow-2xl my-auto">
+            <div class="flex items-center justify-between border-b border-slate-700 pb-3">
+                <h3 class="text-base sm:text-lg font-black text-white flex items-center gap-2">
+                    <i class="fa-solid fa-clapperboard text-rose-400"></i>
+                    مولّد فيديو ريلز اليوم (1080×1920 MP4 مع مؤثرات صوتية)
+                </h3>
+                <button onclick="closeReelModal()" class="text-slate-400 hover:text-white text-lg">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <p class="text-xs text-slate-300 leading-relaxed">
+                يصمّم تلقائياً فيديو ريلز عمودي احترافي من أقوى 6 عروض متنوعة لليوم (مناسب لـ Facebook Reels ومجموعات فيسبوك وحالة واتساب وقناة تليجرام). يستغرق التوليد ~5–10 ثوانٍ.
+            </p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button onclick="downloadDailyReel(this)" class="py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-black flex items-center justify-center gap-2 shadow-md transition">
+                    <i class="fa-solid fa-download"></i>
+                    <span>تحميل فيديو اليوم (MP4)</span>
+                </button>
+                <button onclick="sendDailyReelTelegram(this)" class="py-3 px-4 rounded-xl bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 text-white text-xs font-black flex items-center justify-center gap-2 shadow-md transition">
+                    <i class="fa-brands fa-telegram"></i>
+                    <span>نشر الفيديو في @gaza_safaqat الآن</span>
+                </button>
+            </div>
+            <div class="space-y-2 pt-2 border-t border-slate-700">
+                <span class="block text-xs font-bold text-amber-300">📋 وصف جاهز لفيديو Facebook Reels (ضع الروابط بأول تعليق):</span>
+                <textarea id="reel-caption-box" rows="3" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs text-white focus:outline-none">أهم وأرخص 6 أسعار في أسواق قطاع غزة اليوم قبل ما تنزل السوق 🛒⚡
+تفاصيل المحلات وأرقام التوصيل وبقية الأسعار الحية في أول تعليق 👇</textarea>
+                <button onclick="copyFbTextArea('reel-caption-box', this)" class="px-4 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-bold text-slate-200 flex items-center gap-2 transition">
+                    <i class="fa-solid fa-copy"></i>
+                    <span>نسخ الوصف</span>
+                </button>
             </div>
         </div>
     </div>
@@ -2024,6 +2065,55 @@ https://safaqat-pi7r.onrender.com/gaza
             const orig = btn.innerHTML;
             btn.innerHTML = '<i class="fa-solid fa-check"></i> <span>تم النسخ ✅</span>';
             setTimeout(() => { btn.innerHTML = orig; }, 1600);
+        }
+
+        function openReelModal() {
+            document.getElementById('reel-modal').classList.remove('hidden');
+        }
+
+        function closeReelModal() {
+            document.getElementById('reel-modal').classList.add('hidden');
+        }
+
+        async function downloadDailyReel(btn) {
+            const orig = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>جاري توليد الفيديو...</span>';
+            try {
+                const res = await fetch('/api/reel/download');
+                if (!res.ok) throw new Error('تعذر توليد الفيديو على السيرفر');
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'safaqat_reel_today.mp4';
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+            } catch (e) {
+                alert('خطأ: ' + e.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = orig;
+            }
+        }
+
+        async function sendDailyReelTelegram(btn) {
+            const orig = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>جاري التوليد والإرسال...</span>';
+            try {
+                const res = await fetch('/api/reel/send_telegram?target=channel', { method: 'POST' });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.detail || 'فشل الإرسال');
+                alert('✅ ' + data.message);
+            } catch (e) {
+                alert('خطأ: ' + e.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = orig;
+            }
         }
 
         // Init on load

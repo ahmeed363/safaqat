@@ -7,8 +7,8 @@ import hashlib
 import time
 from typing import Optional, Dict, Any, List
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, Query, Body, Request, Response, Depends
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi import FastAPI, HTTPException, Query, Body, Request, Response, Depends, BackgroundTasks
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, FileResponse
 from pydantic import BaseModel
 
 # Add root directory to path
@@ -769,6 +769,87 @@ async def generate_manual_facebook_post(
         "first_comment": first_comment,
         "items": items,
     }
+
+
+def _safe_unlink(path: str):
+    try:
+        if path and os.path.exists(path):
+            os.remove(path)
+    except Exception:
+        pass
+
+
+@app.get("/api/reel/download")
+async def download_daily_reel(background_tasks: BackgroundTasks, _: bool = Depends(require_admin)):
+    """توليد وتحميل فيديو ريلز عمودي لأسعار اليوم (1080×1920 MP4)"""
+    import tempfile
+    from core.reel_generator import generate_daily_reel_video
+
+    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tf:
+        out_path = tf.name
+    try:
+        await asyncio.to_thread(generate_daily_reel_video, out_path)
+    except Exception as e:
+        _safe_unlink(out_path)
+        raise HTTPException(status_code=500, detail=f"تعذر توليد الفيديو: {e}")
+
+    background_tasks.add_task(_safe_unlink, out_path)
+    return FileResponse(out_path, media_type="video/mp4", filename="safaqat_reel_today.mp4")
+
+
+@app.post("/api/reel/send_telegram")
+async def send_daily_reel_to_telegram(target: str = Query("channel"), _: bool = Depends(require_admin)):
+    """توليد وإرسال فيديو ريلز اليوم مباشرة إلى قناة تليجرام أو الإدارة"""
+    import tempfile
+    import httpx
+    from core.reel_generator import generate_daily_reel_video
+    from core.digest_scheduler import get_gaza_now, MONTHS_AR
+
+    token = settings.TELEGRAM_BOT_TOKEN
+    if not token:
+        raise HTTPException(status_code=500, detail="TELEGRAM_BOT_TOKEN غير مضبوط")
+
+    chat_id = (
+        (settings.TELEGRAM_BROADCAST_CHAT_ID or "@gaza_safaqat")
+        if target == "channel"
+        else str(settings.ADMIN_TELEGRAM_ID)
+    )
+    if not chat_id:
+        raise HTTPException(status_code=400, detail="معرف الوجهة غير مضبوط")
+
+    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tf:
+        out_path = tf.name
+
+    try:
+        await asyncio.to_thread(generate_daily_reel_video, out_path)
+        now_gaza = get_gaza_now()
+        date_ar = f"{now_gaza.day} {MONTHS_AR.get(now_gaza.month, '')} {now_gaza.year}"
+        caption = (
+            f"🎬 أهم وأرخص 6 أسعار في أسواق قطاع غزة اليوم ({date_ar}) ⚡🛒\n\n"
+            f"🌐 دليل الأسعار الحي حسب منطقتك:\n"
+            f"https://safaqat-pi7r.onrender.com/gaza?ref=tg\n\n"
+            f"🤖 ابحث عن أي سلعة أو فعّل تنبيهات نزول الأسعار:\n"
+            f"@gaza_safaqat_bot"
+        )
+        async with httpx.AsyncClient(timeout=180.0) as client:
+            with open(out_path, "rb") as vf:
+                res = await client.post(
+                    f"https://api.telegram.org/bot{token}/sendVideo",
+                    data={
+                        "chat_id": str(chat_id),
+                        "caption": caption,
+                        "width": 1080,
+                        "height": 1920,
+                        "supports_streaming": "true",
+                    },
+                    files={"video": ("safaqat_reel_today.mp4", vf, "video/mp4")},
+                )
+        data = res.json()
+        if res.status_code != 200 or not data.get("ok"):
+            raise HTTPException(status_code=500, detail=f"خطأ تليجرام: {data}")
+        return {"status": "ok", "message": f"تم إرسال فيديو ريلز اليوم إلى {chat_id} بنجاح! 🎬", "message_id": data["result"]["message_id"]}
+    finally:
+        _safe_unlink(out_path)
 
 @app.get("/api/analytics")
 async def get_analytics_endpoint(days: int = Query(7, ge=1, le=90), _: bool = Depends(require_admin)):
