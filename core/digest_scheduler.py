@@ -229,11 +229,13 @@ def build_varied_digest_caption(deals: List[Dict[str, Any]], stores_count: int, 
         for d in deals
     )
     footer = (
-        "\n🔍 لمعرفة أسماء المحلات والمواقع وأرقام التجار والبحث عن أي سلعة أخرى مجاناً 👇\n\n"
-        "🌐 دليل الأسعار الحي (افتح مباشرة):\n"
-        "https://safaqat-pi7r.onrender.com/gaza?ref=tg\n\n"
-        "📲 أو تابعنا على قناة تليجرام:\n"
-        "@gaza_safaqat"
+        "\n🔍 لمعرفة أسماء المحلات والمواقع وأرقام التجار والبحث عن أي سلعة مجاناً 👇\n\n"
+        "📲 قناة العروض اللحظية على تليجرام:\n"
+        "https://t.me/gaza_safaqat\n\n"
+        "🤖 بوت البحث وتنبيهات الأسعار:\n"
+        "https://t.me/gaza_safaqat_bot?start=fb_post\n\n"
+        "🌐 أو عبر دليل الأسعار بالويب:\n"
+        "https://safaqat-pi7r.onrender.com/gaza?ref=tg"
     )
 
     templates = [

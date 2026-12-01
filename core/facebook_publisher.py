@@ -32,10 +32,12 @@ class FacebookPublisher:
             clean_body += "\n\n👇 رابط دليل الأسعار الحي والقناة متوفران في أول تعليق!"
 
         comment_text = (
-            "🌐 دليل الأسعار الحي (ابحث واعرف أسماء المحلات مجاناً):\n"
-            "https://safaqat-pi7r.onrender.com/gaza?ref=fb\n\n"
-            "📲 قناة العروض اليومية على تليجرام:\n"
-            "https://t.me/gaza_safaqat"
+            "📲 قناة العروض اللحظية على تليجرام (تفتح فوراً بدون انتظار):\n"
+            "https://t.me/gaza_safaqat\n\n"
+            "🤖 بوت البحث وتنبيهات نزول الأسعار:\n"
+            "https://t.me/gaza_safaqat_bot?start=fb_post\n\n"
+            "🌐 دليل الأسعار الحي على الويب:\n"
+            "https://safaqat-pi7r.onrender.com/gaza?ref=fb"
         )
         return clean_body, comment_text
 

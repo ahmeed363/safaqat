@@ -469,7 +469,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                             disable_web_page_preview=True,
                             reply_markup=markup
                         )
-    elif start_param in ("channel_teaser", "web_offers_bar") or start_param.startswith("ref_"):
+    elif start_param in ("channel_teaser", "web_offers_bar", "fb_ad", "fb_post", "fb_manual", "channel_share", "web_share", "web_hero") or start_param.startswith("ref_"):
         # معالجة الدعوة والانتشار الفيروسي (?start=ref_<inviter_id>)
         if start_param.startswith("ref_"):
             inviter_id = start_param.split("ref_", 1)[1].strip()

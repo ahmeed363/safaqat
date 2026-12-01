@@ -44,27 +44,13 @@ def sync_from_turso_on_boot(local_db_path: str = "safaqat.db"):
         except Exception as e:
             print(f"[TursoSync] deals sync note: {e}")
 
-        # مزامنة المشتركين
-        try:
-            subs = turso.query("SELECT * FROM subscribers;")
-            for sub in subs:
-                c.execute("""
-                INSERT INTO subscribers (telegram_chat_id, username, full_name, category_preference, area_preference, subscription_status, trial_ends_at, referred_by, referral_count, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(telegram_chat_id) DO UPDATE SET 
-                    username=excluded.username,
-                    full_name=excluded.full_name,
-                    subscription_status=excluded.subscription_status, 
-                    trial_ends_at=excluded.trial_ends_at,
-                    referred_by=COALESCE(subscribers.referred_by, excluded.referred_by),
-                    referral_count=MAX(COALESCE(subscribers.referral_count, 0), COALESCE(excluded.referral_count, 0));
-                """, [sub.get("telegram_chat_id"), sub.get("username"), sub.get("full_name"), sub.get("category_preference"), sub.get("area_preference"), sub.get("subscription_status"), sub.get("trial_ends_at"), sub.get("referred_by"), sub.get("referral_count", 0), sub.get("created_at")])
-            print(f"[TursoSync] • تم استيراد {len(subs)} مشترك من السحابة.")
-        except Exception as e:
-            print(f"[TursoSync] subscribers sync note: {e}")
-
-        # التأكد من وجود الجداول الإضافية على سحابة Turso قبل الاستعلام
+        # التأكد من وجود الأعمدة والجداول الإضافية على سحابة Turso قبل الاستعلام
         for ddl in (
+            "ALTER TABLE subscribers ADD COLUMN referred_by TEXT",
+            "ALTER TABLE subscribers ADD COLUMN referral_count INTEGER DEFAULT 0",
+            "ALTER TABLE subscribers ADD COLUMN referral_unlocked INTEGER DEFAULT 0",
+            """CREATE TABLE IF NOT EXISTS system_settings (
+                key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
             """CREATE TABLE IF NOT EXISTS price_watches (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, keyword TEXT NOT NULL,
                 area_filter TEXT DEFAULT 'الكل', max_price REAL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE(chat_id, keyword))""",
@@ -80,6 +66,39 @@ def sync_from_turso_on_boot(local_db_path: str = "safaqat.db"):
                 turso.execute(ddl)
             except Exception:
                 pass
+
+        # مزامنة المشتركين
+        try:
+            subs = turso.query("SELECT * FROM subscribers;")
+            for sub in subs:
+                c.execute("""
+                INSERT INTO subscribers (telegram_chat_id, username, full_name, category_preference, area_preference, subscription_status, trial_ends_at, referred_by, referral_count, referral_unlocked, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(telegram_chat_id) DO UPDATE SET 
+                    username=excluded.username,
+                    full_name=excluded.full_name,
+                    subscription_status=excluded.subscription_status, 
+                    trial_ends_at=excluded.trial_ends_at,
+                    referred_by=COALESCE(subscribers.referred_by, excluded.referred_by),
+                    referral_count=MAX(COALESCE(subscribers.referral_count, 0), COALESCE(excluded.referral_count, 0)),
+                    referral_unlocked=MAX(COALESCE(subscribers.referral_unlocked, 0), COALESCE(excluded.referral_unlocked, 0));
+                """, [sub.get("telegram_chat_id"), sub.get("username"), sub.get("full_name"), sub.get("category_preference"), sub.get("area_preference"), sub.get("subscription_status"), sub.get("trial_ends_at"), sub.get("referred_by"), sub.get("referral_count", 0), sub.get("referral_unlocked", 0), sub.get("created_at")])
+            print(f"[TursoSync] • تم استيراد {len(subs)} مشترك من السحابة.")
+        except Exception as e:
+            print(f"[TursoSync] subscribers sync note: {e}")
+
+        # مزامنة إعدادات النظام (مثل حالة بوابة الـ 5 دعوات)
+        try:
+            st_rows = turso.query("SELECT * FROM system_settings;")
+            for st in st_rows:
+                c.execute("""
+                INSERT INTO system_settings (key, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at;
+                """, [st.get("key"), st.get("value"), st.get("updated_at")])
+            print(f"[TursoSync] • تم استيراد {len(st_rows)} إعداد نظام من السحابة.")
+        except Exception as e:
+            print(f"[TursoSync] system_settings sync note: {e}")
 
         # مزامنة تنبيهات الأسعار
         try:

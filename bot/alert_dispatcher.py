@@ -105,8 +105,9 @@ class AlertDispatcher:
                     f"🔒 **تنبيه:** اسم المتجر ورقم هاتف التاجر ورابط العرض الأصلي محجوبة ومخصصة للمشتركين في البوت الخاص.\n\n"
                     f"👇 اضغط على الزر أدناه لمعرفة تفاصيل المتجر ورقم التاجر فوراً:"
                 )
+                channel_start = f"deal_{deal_id}" if deal_id else "channel_teaser"
                 channel_btn = InlineKeyboardMarkup([[
-                    InlineKeyboardButton("⚡ كشف تفاصيل المتجر والتاجر في البوت", url="https://t.me/gaza_safaqat_bot?start=channel_teaser")
+                    InlineKeyboardButton("⚡ كشف تفاصيل المتجر والتاجر في البوت", url=f"https://t.me/gaza_safaqat_bot?start={channel_start}")
                 ]])
                 try:
                     await active_bot.send_message(
