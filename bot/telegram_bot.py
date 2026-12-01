@@ -222,11 +222,22 @@ def build_referral_share_payload(chat_id: str, locked_prompt: bool = False) -> t
     return msg, kb
 
 
+def _is_deal_details_locked_for_user(chat_id: str, is_admin: bool) -> bool:
+    """تحديد هل تفاصيل المتاجر محجوبة حالياً عن هذا المستخدم (مع دعم وضع معاينة القفل للإدارة)"""
+    if is_admin:
+        if db.get_system_setting("admin_preview_lock", "0") != "1":
+            return False
+        return not db.check_referral_unlocked(chat_id)
+    return db.is_referral_gate_enabled() and not db.check_referral_unlocked(chat_id)
+
+
 def get_admin_panel_keyboard() -> InlineKeyboardMarkup:
     """لوحة مفاتيح لوحة تحكم الإدارة الشاملة"""
     gate_on = db.is_referral_gate_enabled()
+    preview_on = db.get_system_setting("admin_preview_lock", "0") == "1"
     req = db.get_referral_required_count()
     gate_label = f"🔓 قفل التفاصيل ({req} دعوات): مفعّل ✅" if gate_on else f"🔒 قفل التفاصيل ({req} دعوات): متوقف ⏸️"
+    preview_label = "🧪 معاينة القفل على حسابي: مفعّلة ✅" if preview_on else "👁️‍🗨️ معاينة القفل على حسابي: متوقفة"
     keyboard = [
         [
             InlineKeyboardButton("📊 إحصائيات تفصيلية", callback_data="admin_stats"),
@@ -242,6 +253,9 @@ def get_admin_panel_keyboard() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton(gate_label, callback_data="admin_toggle_ref_gate")
+        ],
+        [
+            InlineKeyboardButton(preview_label, callback_data="admin_toggle_preview_lock")
         ],
         [
             InlineKeyboardButton("🏠 العودة للقائمة الرئيسية", callback_data="nav_main")
@@ -423,7 +437,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 row = cursor.fetchone()
             if row:
                 deal = dict(row)
-                if not is_admin and db.is_referral_gate_enabled() and not db.check_referral_unlocked(chat_id):
+                if _is_deal_details_locked_for_user(chat_id, is_admin):
                     compact_card = render_deal_card(deal, is_admin=is_admin, compact=True)
                     expand_kb = InlineKeyboardMarkup([[InlineKeyboardButton("👁️ عرض تفاصيل المتجر والموقع", callback_data=f"deal_expand:{deal_id}")]])
                     try:
@@ -682,7 +696,7 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     # لوحة تحكم إدارة المنظومة
-    if data in ("admin_menu", "admin_toggle_ref_gate"):
+    if data in ("admin_menu", "admin_toggle_ref_gate", "admin_toggle_preview_lock"):
         if not is_admin:
             await query.answer("🔒 هذه اللوحة مخصصة لإدارة المنظومة فقط.", show_alert=True)
             return
@@ -691,8 +705,19 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             db.set_system_setting("referral_gate_enabled", new_val)
             status_txt = "تم تفعيل قفل التفاصيل (يتطلب 5 دعوات) 🔒" if new_val == "1" else "تم إيقاف القفل (التفاصيل مفتوحة للجميع) 🔓"
             await query.answer(status_txt, show_alert=True)
+        elif data == "admin_toggle_preview_lock":
+            cur_prev = db.get_system_setting("admin_preview_lock", "0") == "1"
+            new_prev = "0" if cur_prev else "1"
+            db.set_system_setting("admin_preview_lock", new_prev)
+            prev_txt = (
+                "🧪 تم تفعيل معاينة القفل على حسابك! جرّب الضغط على «عرض تفاصيل المتجر» الآن لترى ما يراه المستخدم العادي."
+                if new_prev == "1"
+                else "✅ تم إيقاف المعاينة وعاد حسابك لوضع الإدارة المفتوح."
+            )
+            await query.answer(prev_txt, show_alert=True)
         stats = db.get_system_stats()
         gate_state = "مفعّل (يتطلب 5 دعوات) 🔒" if db.is_referral_gate_enabled() else "متوقف (مفتوح للجميع) 🔓"
+        prev_state = "مفعّلة 🧪" if db.get_system_setting("admin_preview_lock", "0") == "1" else "متوقفة"
         msg = (
             "👑 **لوحة تحكم إدارة رادار صفقات غزة** ⚡\n\n"
             f"👥 **المشتركون:** `{stats['total_subs']}` (تجريبي: `{stats['trial_subs']}` | مفعل: `{stats['paid_subs']}`)\n"
@@ -700,7 +725,8 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"🛍️ **إجمالي الصفقات:** `{stats['total_deals']}` صفقة\n"
             f"🔥 **عروض اليوم الحية:** `{stats['today_deals']}` صفقة\n"
             f"📸 **عروض مصورة بالبوستر:** `{stats['deals_with_images']}` صفقة\n"
-            f"🎁 **بوابة الـ 5 دعوات:** `{gate_state}`\n\n"
+            f"🎁 **بوابة الـ 5 دعوات:** `{gate_state}`\n"
+            f"🧪 **معاينة القفل على حسابي:** `{prev_state}`\n\n"
             "👇 **اختر من الأزرار أدناه ما تريد مراجعته أو إدارته:**"
         )
         try:
@@ -868,7 +894,7 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # توسيع بطاقة العرض وإظهار كامل التفاصيل
     if data.startswith("deal_expand:"):
-        if not is_admin and db.is_referral_gate_enabled() and not db.check_referral_unlocked(chat_id):
+        if _is_deal_details_locked_for_user(chat_id, is_admin):
             req = db.get_referral_required_count()
             await query.answer(f"🔒 هذه الميزة تتطلب دعوة {req} أصدقاء لفتحها!", show_alert=False)
             lock_msg, lock_kb = build_referral_share_payload(chat_id, locked_prompt=True)

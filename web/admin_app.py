@@ -161,6 +161,7 @@ class BroadcastPayload(BaseModel):
 class ReferralGatePayload(BaseModel):
     enabled: bool
     required_count: int = 5
+    admin_preview_lock: Optional[bool] = None
 
 class DigestSendPayload(BaseModel):
     image_base64: str
@@ -1091,6 +1092,8 @@ async def get_referral_gate_settings(_: bool = Depends(require_admin)):
     return {
         "enabled": db.is_referral_gate_enabled(),
         "required_count": db.get_referral_required_count(),
+        "admin_preview_lock": db.get_system_setting("admin_preview_lock", "0") == "1",
+        "admin_chat_id": str(settings.ADMIN_TELEGRAM_ID or ""),
     }
 
 @app.post("/api/settings/referral_gate")
@@ -1099,10 +1102,14 @@ async def update_referral_gate_settings(payload: ReferralGatePayload, _: bool = 
     req_cnt = max(1, min(50, int(payload.required_count or 5)))
     db.set_system_setting("referral_gate_enabled", "1" if payload.enabled else "0")
     db.set_system_setting("referral_gate_required", str(req_cnt))
+    if payload.admin_preview_lock is not None:
+        db.set_system_setting("admin_preview_lock", "1" if payload.admin_preview_lock else "0")
+    preview_on = db.get_system_setting("admin_preview_lock", "0") == "1"
     return {
         "status": "ok",
         "enabled": payload.enabled,
         "required_count": req_cnt,
+        "admin_preview_lock": preview_on,
         "message": f"{'تم تفعيل' if payload.enabled else 'تم إيقاف'} حجب تفاصيل المتاجر (المطلوب: {req_cnt} دعوات)",
     }
 
