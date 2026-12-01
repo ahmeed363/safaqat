@@ -2252,20 +2252,37 @@ https://safaqat-pi7r.onrender.com/gaza
         }
 
         async function ensureDailyReelReady(btn, forceStart = false) {
+            async function safeJson(res) {
+                const txt = await res.text();
+                try {
+                    return JSON.parse(txt);
+                } catch (_) {
+                    throw new Error(`استجابة غير متوقعة من السيرفر (${res.status}) — يرجى المحاولة بعد ثوانٍ`);
+                }
+            }
             if (!forceStart) {
                 const initRes = await fetch('/api/reel/status');
-                const initData = await initRes.json();
+                const initData = await safeJson(initRes);
                 if (initData.status === 'ready') return true;
             }
             const startRes = await fetch('/api/reel/start', { method: 'POST' });
+            const startData = await safeJson(startRes);
             if (!startRes.ok) {
-                const d = await startRes.json().catch(() => ({}));
-                throw new Error(d.detail || 'فشل بدء التوليد');
+                throw new Error(startData.detail || 'فشل بدء التوليد');
             }
+            let netErrs = 0;
             for (let i = 0; i < 60; i++) { // max 180s
                 await new Promise(r => setTimeout(r, 3000));
-                const sRes = await fetch('/api/reel/status');
-                const sData = await sRes.json();
+                let sData;
+                try {
+                    const sRes = await fetch('/api/reel/status');
+                    sData = await safeJson(sRes);
+                    netErrs = 0;
+                } catch (e) {
+                    netErrs++;
+                    if (netErrs >= 3) throw e;
+                    continue;
+                }
                 if (sData.status === 'ready') return true;
                 if (sData.status === 'error') throw new Error(sData.error || 'فشل توليد الفيديو');
                 const prog = sData.progress ? sData.progress : 'جاري التوليد...';

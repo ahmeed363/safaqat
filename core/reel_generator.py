@@ -319,8 +319,8 @@ def generate_daily_reel_video(
     stores_count: Optional[int] = None,
     progress_cb: Optional[Callable[[str], None]] = None,
 ) -> str:
-    """توليد فيديو ريلز عمودي احترافي (720×1280 MP4) سريع عبر شرائح + انتقالات FFmpeg xfade"""
-    logger.info("=== بداية توليد فيديو الريلز السريع ===")
+    """توليد فيديو ريلز عمودي احترافي (720×1280 MP4) سريع ومنخفض الذاكرة (<50MB RAM) لبيئة Render"""
+    logger.info("=== بداية توليد فيديو الريلز السريع منخفض الذاكرة ===")
     if progress_cb:
         progress_cb("جاري اختيار أقوى عروض اليوم...")
 
@@ -344,15 +344,14 @@ def generate_daily_reel_video(
 
     ffmpeg_exe = _get_ffmpeg_exe()
     try:
-        flt = subprocess.run([ffmpeg_exe, "-filters"], capture_output=True, text=True, timeout=10)
-        has_xfade = "xfade" in (flt.stdout or "")
+        subprocess.run([ffmpeg_exe, "-version"], capture_output=True, timeout=10, check=True)
     except FileNotFoundError:
         raise RuntimeError(f"ffmpeg غير موجود في المسار: {ffmpeg_exe}")
     except Exception:
-        has_xfade = False
+        pass
 
     if progress_cb:
-        progress_cb("جاري تصميم شرائح العرض والموسيقى...")
+        progress_cb("جاري تصميم الشرائح والصوت...")
 
     fonts = _load_reel_fonts()
     base_bg = _make_base_background()
@@ -361,79 +360,85 @@ def generate_daily_reel_video(
     intro_dur = 2.4
     slide_dur = 2.2
     outro_dur = 3.0
-    xf = 0.35
 
     durations = [intro_dur] + [slide_dur] * n_deals + [outro_dur]
     total_slides = len(durations)
-    # الطول الفعلي بعد تداخل الانتقالات
-    total_sec = sum(durations) - (xf * (total_slides - 1) if has_xfade else 0.0)
+    total_sec = sum(durations)
 
     slide_times = []
     acc = 0.0
     for i in range(total_slides - 1):
-        acc += durations[i] - (xf if has_xfade else 0.0)
+        acc += durations[i]
         slide_times.append(acc)
 
     os.makedirs(os.path.dirname(os.path.abspath(output_mp4_path)), exist_ok=True)
     tmp_dir = tempfile.mkdtemp(prefix="reel_slides_")
 
     try:
-        slide_paths: List[str] = []
+        slide_images: List[str] = []
         intro_im = _render_intro_slide(base_bg, fonts, date_ar, stores_count, n_deals)
         p0 = os.path.join(tmp_dir, "slide_0.png")
         intro_im.save(p0, format="PNG")
-        slide_paths.append(p0)
+        slide_images.append(p0)
 
         for idx, deal in enumerate(deals):
             im = _render_deal_slide(base_bg, fonts, date_ar, deal, idx, n_deals)
             pi = os.path.join(tmp_dir, f"slide_{idx + 1}.png")
             im.save(pi, format="PNG")
-            slide_paths.append(pi)
+            slide_images.append(pi)
 
         outro_im = _render_outro_slide(base_bg, fonts, date_ar)
         p_last = os.path.join(tmp_dir, f"slide_{total_slides - 1}.png")
         outro_im.save(p_last, format="PNG")
-        slide_paths.append(p_last)
+        slide_images.append(p_last)
 
         wav_path = os.path.join(tmp_dir, "audio.wav")
         _synthesize_reel_audio(wav_path, total_sec, slide_times)
 
+        # ترميز كل شريحة منفردة بذاكرة ضئيلة جداً مع fade ناعم، ثم دمجها بدون إعادة ترميز (-c:v copy)
+        clip_paths: List[str] = []
+        for i, (sp, dur) in enumerate(zip(slide_images, durations)):
+            if progress_cb:
+                progress_cb(f"جاري تجهيز المشهد {i + 1} من {total_slides}...")
+            clip_p = os.path.join(tmp_dir, f"clip_{i}.mp4")
+            fade_out_st = max(0.2, dur - 0.22)
+            vf = f"fps={FPS},fade=t=in:st=0:d=0.22,fade=t=out:st={fade_out_st:.2f}:d=0.22,format=yuv420p"
+            cmd_clip = [
+                ffmpeg_exe, "-y",
+                "-loop", "1", "-t", f"{dur:.2f}", "-i", sp,
+                "-vf", vf,
+                "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage",
+                "-crf", "24", "-threads", "1",
+                "-x264-params", "rc-lookahead=10:sync-lookahead=0:bframes=0:ref=1",
+                "-an",
+                clip_p,
+            ]
+            r_clip = subprocess.run(cmd_clip, capture_output=True, text=True, timeout=60)
+            if r_clip.returncode != 0:
+                raise RuntimeError(f"ffmpeg clip {i} failed ({r_clip.returncode}): {(r_clip.stderr or '')[-300:]}")
+            clip_paths.append(clip_p)
+
         if progress_cb:
-            progress_cb("جاري دمج الفيديو والانتقالات...")
+            progress_cb("جاري دمج الفيديو النهائي مع الصوت...")
 
-        cmd = [ffmpeg_exe, "-y"]
-        for i, sp in enumerate(slide_paths):
-            cmd += ["-loop", "1", "-t", f"{durations[i]:.2f}", "-i", sp]
-        cmd += ["-i", wav_path]
+        concat_txt = os.path.join(tmp_dir, "clips.txt")
+        with open(concat_txt, "w", encoding="utf-8") as cf:
+            for cp in clip_paths:
+                safe_cp = cp.replace("\\", "/").replace("'", "'\\''")
+                cf.write(f"file '{safe_cp}'\n")
 
-        if has_xfade:
-            fc_parts = [f"[{i}:v]fps={FPS},format=yuv420p[v{i}]" for i in range(total_slides)]
-            cur = "[v0]"
-            offset = durations[0] - xf
-            transitions = ["slideup", "slideright", "smoothleft", "slideup", "slideright", "smoothleft", "fade"]
-            for i in range(1, total_slides):
-                nxt = f"[v{i}]"
-                out_lbl = "[vout]" if i == total_slides - 1 else f"[x{i}]"
-                tr = transitions[(i - 1) % len(transitions)]
-                fc_parts.append(f"{cur}{nxt}xfade=transition={tr}:duration={xf:.2f}:offset={offset:.2f}{out_lbl}")
-                cur = out_lbl
-                offset += durations[i] - xf
-        else:
-            inputs_concat = "".join(f"[{i}:v]" for i in range(total_slides))
-            fc_parts = [f"{inputs_concat}concat=n={total_slides}:v=1:a=0,fps={FPS},format=yuv420p[vout]"]
-
-        cmd += [
-            "-filter_complex", ";".join(fc_parts),
-            "-map", "[vout]", "-map", f"{total_slides}:a",
-            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", "-threads", "1",
+        cmd_mux = [
+            ffmpeg_exe, "-y",
+            "-f", "concat", "-safe", "0", "-i", concat_txt,
+            "-i", wav_path,
+            "-c:v", "copy",
             "-c:a", "aac", "-b:a", "96k",
             "-shortest", "-movflags", "+faststart",
             output_mp4_path,
         ]
-
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        res = subprocess.run(cmd_mux, capture_output=True, text=True, timeout=60)
         if res.returncode != 0:
-            raise RuntimeError(f"ffmpeg failed ({res.returncode}): {(res.stderr or '')[-400:]}")
+            raise RuntimeError(f"ffmpeg concat failed ({res.returncode}): {(res.stderr or '')[-400:]}")
 
         file_size = os.path.getsize(output_mp4_path) if os.path.exists(output_mp4_path) else 0
         logger.info(f"=== تم توليد الفيديو السريع بنجاح: {file_size / 1024:.0f} KB ===")
