@@ -155,8 +155,78 @@ def get_persistent_bottom_keyboard() -> ReplyKeyboardMarkup:
     ]
     return ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
 
+def get_referral_share_url(chat_id: str) -> tuple[str, str]:
+    """توليد رابط الدعوة الشخصي ورابط المشاركة الفورية على تليجرام"""
+    ref_link = f"https://t.me/gaza_safaqat_bot?start=ref_{chat_id}"
+    share_text = (
+        "🛒 وفّر ع مصروف بيتك في غزة!\n"
+        "شوف أسعار وتخفيضات أكثر من 100 سوبرماركت ومول بالقطاع يومياً أول بأول مجاناً ⚡\n"
+        "دليل الأسعار: https://safaqat-pi7r.onrender.com/gaza\n"
+        "أو ادخل مباشرة عبر رابطي:"
+    )
+    tg_share_url = f"https://t.me/share/url?url={urllib.parse.quote(ref_link)}&text={urllib.parse.quote(share_text)}"
+    return ref_link, tg_share_url
+
+
+def build_referral_share_payload(chat_id: str, locked_prompt: bool = False) -> tuple[str, InlineKeyboardMarkup]:
+    """بناء نص ورسالة وأزرار المشاركة الفورية مع شريط التقدم نحو الهدف"""
+    sub = db.get_subscriber(chat_id) or {}
+    ref_count = int(sub.get("referral_count") or 0)
+    required = db.get_referral_required_count()
+    unlocked = db.check_referral_unlocked(chat_id)
+    gate_enabled = db.is_referral_gate_enabled()
+    ref_link, tg_share_url = get_referral_share_url(chat_id)
+
+    filled = min(ref_count, required)
+    bar = ("🟩" * filled) + ("⬜" * max(0, required - filled))
+    remaining = max(0, required - ref_count)
+
+    if locked_prompt:
+        msg = (
+            "🔒 **كشف اسم المتجر والموقع ورقم التواصل محجوب حالياً!**\n\n"
+            f"🎁 **لفتح هذه الميزة لحسابك مجاناً مدى الحياة:**\n"
+            f"شارك البوت مع **{required} أشخاص** من أهلك أو أصدقائك ليدخلوا عبر رابط دعوتك الشخصي.\n\n"
+            f"📊 **تقدمك الحالي:** {bar} (`{ref_count} / {required}`)\n"
+            f"⏳ **متبقي لك:** `{remaining}` دعوات فقط!\n\n"
+            "🔗 **رابط دعوتك الشخصي (اضغط للنسخ):**\n"
+            f"`{ref_link}`\n\n"
+            "👇 **اضغط زر «مشاركة فورية على تليجرام» أدناه لإرساله بضغطة واحدة:**"
+        )
+    elif gate_enabled and not unlocked:
+        msg = (
+            "🎁 **شارك رادار صفقات غزة مع أهلك وأصدقائك!**\n\n"
+            f"🔓 ادعُ **{required} أشخاص** عبر رابطك الشخصي لتُفتح لك ميزة **كشف تفاصيل المتاجر والمواقع وأرقام التواصل** تلقائياً ومدى الحياة!\n\n"
+            f"📊 **تقدمك الحالي:** {bar} (`{ref_count} / {required}`)\n"
+            f"⏳ **متبقي لك:** `{remaining}` دعوات\n\n"
+            "🔗 **رابط دعوتك الشخصي (اضغط للنسخ أو المشاركة):**\n"
+            f"`{ref_link}`\n\n"
+            "👇 **اضغط الزر بالأسفل لإرساله لأهلك أو لمجموعات تليجرام بضغطة واحدة:**"
+        )
+    else:
+        unlock_line = "✅ **ميزة كشف تفاصيل المتاجر مفعّلة لحسابك بالكامل!**\n\n" if gate_enabled and unlocked else ""
+        msg = (
+            "🎁 **شارك رادار صفقات غزة مع أهلك وأصدقائك!**\n\n"
+            f"{unlock_line}"
+            "ساعد معارفك وجيرانك يعرفوا أرخص الأسعار الحقيقية في غزة قبل ما ينزلوا السوق ❤️\n\n"
+            f"🎯 **عدد من انضموا عبر رابطك حتى الآن:** `{ref_count}` مشترك\n\n"
+            "🔗 **رابط دعوتك الشخصي (اضغط للنسخ أو المشاركة):**\n"
+            f"`{ref_link}`\n\n"
+            "👇 **اضغط الزر بالأسفل لإرساله لأهلك أو لمجموعات الواتساب وتليجرام بضغطة واحدة:**"
+        )
+
+    kb = InlineKeyboardMarkup([
+        [InlineKeyboardButton("📤 مشاركة فورية على تليجرام", url=tg_share_url)],
+        [InlineKeyboardButton("🔄 تحديث عداد الدعوات", callback_data="nav_share")],
+        [InlineKeyboardButton("🔙 رجوع للقائمة الرئيسية", callback_data="nav_main")],
+    ])
+    return msg, kb
+
+
 def get_admin_panel_keyboard() -> InlineKeyboardMarkup:
     """لوحة مفاتيح لوحة تحكم الإدارة الشاملة"""
+    gate_on = db.is_referral_gate_enabled()
+    req = db.get_referral_required_count()
+    gate_label = f"🔓 قفل التفاصيل ({req} دعوات): مفعّل ✅" if gate_on else f"🔒 قفل التفاصيل ({req} دعوات): متوقف ⏸️"
     keyboard = [
         [
             InlineKeyboardButton("📊 إحصائيات تفصيلية", callback_data="admin_stats"),
@@ -169,6 +239,9 @@ def get_admin_panel_keyboard() -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton("➕ إضافة متجر جديد", callback_data="admin_add_store"),
             InlineKeyboardButton("📢 بث إشعار عام", callback_data="admin_broadcast")
+        ],
+        [
+            InlineKeyboardButton(gate_label, callback_data="admin_toggle_ref_gate")
         ],
         [
             InlineKeyboardButton("🏠 العودة للقائمة الرئيسية", callback_data="nav_main")
@@ -350,26 +423,52 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 row = cursor.fetchone()
             if row:
                 deal = dict(row)
-                unlocked_card = "🔓 **تم كشف تفاصيل المتجر والموقع بنجاح:**\n\n" + render_deal_card(deal, is_admin=is_admin, compact=False)
-                btns = []
-                if deal.get("image_url"):
-                    btns.append([InlineKeyboardButton("🖼️ معاينة صورة الإعلان الأصلية", callback_data=f"deal_photo:{deal_id}")])
-                markup = InlineKeyboardMarkup(btns) if btns else None
-                try:
+                if not is_admin and db.is_referral_gate_enabled() and not db.check_referral_unlocked(chat_id):
+                    compact_card = render_deal_card(deal, is_admin=is_admin, compact=True)
+                    expand_kb = InlineKeyboardMarkup([[InlineKeyboardButton("👁️ عرض تفاصيل المتجر والموقع", callback_data=f"deal_expand:{deal_id}")]])
+                    try:
+                        await update.message.reply_text(
+                            compact_card,
+                            parse_mode="Markdown",
+                            protect_content=True,
+                            disable_web_page_preview=True,
+                            reply_markup=expand_kb
+                        )
+                    except Exception:
+                        await update.message.reply_text(
+                            compact_card.replace("*", "").replace("`", ""),
+                            protect_content=True,
+                            disable_web_page_preview=True,
+                            reply_markup=expand_kb
+                        )
+                    lock_msg, lock_kb = build_referral_share_payload(chat_id, locked_prompt=True)
                     await update.message.reply_text(
-                        unlocked_card,
+                        lock_msg,
                         parse_mode="Markdown",
-                        protect_content=True,
-                        disable_web_page_preview=True,
-                        reply_markup=markup
+                        reply_markup=lock_kb,
+                        disable_web_page_preview=True
                     )
-                except Exception:
-                    await update.message.reply_text(
-                        unlocked_card.replace("*", "").replace("`", ""),
-                        protect_content=True,
-                        disable_web_page_preview=True,
-                        reply_markup=markup
-                    )
+                else:
+                    unlocked_card = "🔓 **تم كشف تفاصيل المتجر والموقع بنجاح:**\n\n" + render_deal_card(deal, is_admin=is_admin, compact=False)
+                    btns = []
+                    if deal.get("image_url"):
+                        btns.append([InlineKeyboardButton("🖼️ معاينة صورة الإعلان الأصلية", callback_data=f"deal_photo:{deal_id}")])
+                    markup = InlineKeyboardMarkup(btns) if btns else None
+                    try:
+                        await update.message.reply_text(
+                            unlocked_card,
+                            parse_mode="Markdown",
+                            protect_content=True,
+                            disable_web_page_preview=True,
+                            reply_markup=markup
+                        )
+                    except Exception:
+                        await update.message.reply_text(
+                            unlocked_card.replace("*", "").replace("`", ""),
+                            protect_content=True,
+                            disable_web_page_preview=True,
+                            reply_markup=markup
+                        )
     elif start_param in ("channel_teaser", "web_offers_bar") or start_param.startswith("ref_"):
         # معالجة الدعوة والانتشار الفيروسي (?start=ref_<inviter_id>)
         if start_param.startswith("ref_"):
@@ -379,15 +478,36 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 try:
                     inv_name = updated_inviter.get("full_name") or "صديق صفقات"
                     ref_cnt = int(updated_inviter.get("referral_count") or 1)
-                    await context.bot.send_message(
-                        chat_id=str(inviter_id),
-                        text=(
+                    required = db.get_referral_required_count()
+                    already_unlocked = int(updated_inviter.get("referral_unlocked") or 0) == 1
+                    _, inv_share_url = get_referral_share_url(str(inviter_id))
+
+                    if ref_cnt >= required and not already_unlocked:
+                        db.set_referral_unlocked(str(inviter_id), True)
+                        notify_text = (
+                            f"🎉🔥 **مبارك يا {inv_name}! اكتمل الهدف بنجاح!**\n\n"
+                            f"أتممت `{ref_cnt} / {required}` دعوات ناجحة عبر رابطك 🤝\n"
+                            f"🔓 **تم فتح ميزة كشف تفاصيل المتاجر والمواقع وأرقام التواصل لحسابك الآن وإلى الأبد!** ✅\n\n"
+                            f"👇 اضغط الآن على «👁️ عرض تفاصيل المتجر والموقع» تحت أي صفقة لتظهر لك كل التفاصيل فوراً!"
+                        )
+                        notify_kb = InlineKeyboardMarkup([[InlineKeyboardButton("🏠 القائمة الرئيسية", callback_data="nav_main")]])
+                    else:
+                        rem = max(0, required - ref_cnt)
+                        rem_line = f"⏳ **متبقي لفتح تفاصيل المتاجر:** `{rem}` دعوات فقط!\n" if (db.is_referral_gate_enabled() and not already_unlocked) else ""
+                        notify_text = (
                             f"🎉 **مبارك يا {inv_name}!**\n"
                             f"انضم مشترك جديد الآن عن طريق رابط دعوتك الخاصة 🤝\n\n"
-                            f"🎯 **إجمالي دعواتك الناجحة:** `{ref_cnt}` مشترك\n"
+                            f"🎯 **إجمالي دعواتك الناجحة:** `{ref_cnt}` / `{required}`\n"
+                            f"{rem_line}"
                             f"شكراً لمساهمتك في مساعدة أهالي غزة للوصول لأرخص الأسعار ❤️"
-                        ),
-                        parse_mode="Markdown"
+                        )
+                        notify_kb = InlineKeyboardMarkup([[InlineKeyboardButton("📤 متابعة المشاركة على تليجرام", url=inv_share_url)]])
+
+                    await context.bot.send_message(
+                        chat_id=str(inviter_id),
+                        text=notify_text,
+                        parse_mode="Markdown",
+                        reply_markup=notify_kb
                     )
                 except Exception as e:
                     logging.warning(f"[ReferralNotify] Failed notifying {inviter_id}: {e}")
@@ -546,29 +666,11 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if data == "nav_share":
-        sub = db.get_subscriber(chat_id) or {}
-        ref_count = int(sub.get("referral_count") or 0)
-        ref_link = f"https://t.me/gaza_safaqat_bot?start=ref_{chat_id}"
-        share_text = (
-            "🛒 وفّر ع مصروف بيتك في غزة!\n"
-            "شوف أسعار وتخفيضات أكثر من 100 سوبرماركت ومول بالقطاع يومياً أول بأول مجاناً ⚡\n"
-            "دليل الأسعار: https://safaqat-pi7r.onrender.com/gaza\n"
-            "أو ادخل مباشرة عبر رابطي:"
-        )
-        tg_share_url = f"https://t.me/share/url?url={urllib.parse.quote(ref_link)}&text={urllib.parse.quote(share_text)}"
-        share_msg = (
-            "🎁 **شارك رادار صفقات غزة مع أهلك وأصدقائك!**\n\n"
-            "ساعد معارفك وجيرانك يعرفوا أرخص الأسعار الحقيقية في غزة قبل ما ينزلوا السوق ❤️\n\n"
-            f"🎯 **عدد من انضموا عبر رابطك حتى الآن:** `{ref_count}` مشترك\n\n"
-            "🔗 **رابط دعوتك الشخصي (اضغط للنسخ أو المشاركة):**\n"
-            f"`{ref_link}`\n\n"
-            "👇 **اضغط الزر بالأسفل لإرساله لأهلك أو لمجموعات الواتساب وتليجرام بضغطة واحدة:**"
-        )
-        share_kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("📤 مشاركة فورية على تليجرام", url=tg_share_url)],
-            [InlineKeyboardButton("🔙 رجوع للقائمة الرئيسية", callback_data="nav_main")]
-        ])
-        await query.message.edit_text(share_msg, parse_mode="Markdown", reply_markup=share_kb, disable_web_page_preview=True)
+        share_msg, share_kb = build_referral_share_payload(chat_id, locked_prompt=False)
+        try:
+            await query.message.edit_text(share_msg, parse_mode="Markdown", reply_markup=share_kb, disable_web_page_preview=True)
+        except Exception:
+            await query.answer("تم تحديث عداد الدعوات ✅", show_alert=False)
         return
 
     if data == "nav_areas":
@@ -580,21 +682,31 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     # لوحة تحكم إدارة المنظومة
-    if data == "admin_menu":
+    if data in ("admin_menu", "admin_toggle_ref_gate"):
         if not is_admin:
             await query.answer("🔒 هذه اللوحة مخصصة لإدارة المنظومة فقط.", show_alert=True)
             return
+        if data == "admin_toggle_ref_gate":
+            new_val = "0" if db.is_referral_gate_enabled() else "1"
+            db.set_system_setting("referral_gate_enabled", new_val)
+            status_txt = "تم تفعيل قفل التفاصيل (يتطلب 5 دعوات) 🔒" if new_val == "1" else "تم إيقاف القفل (التفاصيل مفتوحة للجميع) 🔓"
+            await query.answer(status_txt, show_alert=True)
         stats = db.get_system_stats()
+        gate_state = "مفعّل (يتطلب 5 دعوات) 🔒" if db.is_referral_gate_enabled() else "متوقف (مفتوح للجميع) 🔓"
         msg = (
             "👑 **لوحة تحكم إدارة رادار صفقات غزة** ⚡\n\n"
             f"👥 **المشتركون:** `{stats['total_subs']}` (تجريبي: `{stats['trial_subs']}` | مفعل: `{stats['paid_subs']}`)\n"
             f"🏪 **المتاجر المعتمدة:** `{stats['verified_stores']}` متجراً\n"
             f"🛍️ **إجمالي الصفقات:** `{stats['total_deals']}` صفقة\n"
             f"🔥 **عروض اليوم الحية:** `{stats['today_deals']}` صفقة\n"
-            f"📸 **عروض مصورة بالبوستر:** `{stats['deals_with_images']}` صفقة\n\n"
+            f"📸 **عروض مصورة بالبوستر:** `{stats['deals_with_images']}` صفقة\n"
+            f"🎁 **بوابة الـ 5 دعوات:** `{gate_state}`\n\n"
             "👇 **اختر من الأزرار أدناه ما تريد مراجعته أو إدارته:**"
         )
-        await query.message.edit_text(msg, parse_mode="Markdown", reply_markup=get_admin_panel_keyboard())
+        try:
+            await query.message.edit_text(msg, parse_mode="Markdown", reply_markup=get_admin_panel_keyboard())
+        except Exception:
+            pass
         return
 
     if data == "admin_stats":
@@ -756,6 +868,18 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # توسيع بطاقة العرض وإظهار كامل التفاصيل
     if data.startswith("deal_expand:"):
+        if not is_admin and db.is_referral_gate_enabled() and not db.check_referral_unlocked(chat_id):
+            req = db.get_referral_required_count()
+            await query.answer(f"🔒 هذه الميزة تتطلب دعوة {req} أصدقاء لفتحها!", show_alert=False)
+            lock_msg, lock_kb = build_referral_share_payload(chat_id, locked_prompt=True)
+            await query.message.reply_text(
+                lock_msg,
+                parse_mode="Markdown",
+                reply_markup=lock_kb,
+                disable_web_page_preview=True
+            )
+            return
+
         deal_id = int(data.split(":")[1])
         db.log_analytics_event("bot_unlock", str(deal_id), source=chat_id)
         with db.get_connection() as conn:

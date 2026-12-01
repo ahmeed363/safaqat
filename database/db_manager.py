@@ -117,6 +117,24 @@ class DatabaseManager:
                 cursor.execute("ALTER TABLE subscribers ADD COLUMN referred_by TEXT")
             if "referral_count" not in sub_cols:
                 cursor.execute("ALTER TABLE subscribers ADD COLUMN referral_count INTEGER DEFAULT 0")
+            if "referral_unlocked" not in sub_cols:
+                cursor.execute("ALTER TABLE subscribers ADD COLUMN referral_unlocked INTEGER DEFAULT 0")
+
+            # 5.1 جدول إعدادات النظام (feature flags + settings)
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS system_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            """)
+            # إعداد افتراضي: نظام الإحالات مفعل، عدد الإحالات المطلوبة = 5
+            cursor.execute("""
+            INSERT OR IGNORE INTO system_settings (key, value) VALUES ('referral_gate_enabled', '0')
+            """)
+            cursor.execute("""
+            INSERT OR IGNORE INTO system_settings (key, value) VALUES ('referral_gate_required', '5')
+            """)
 
             # 5. جدول تنبيهات الأسعار المخصصة للمشتركين (Price Watches)
             cursor.execute("""
@@ -550,6 +568,62 @@ class DatabaseManager:
             cursor.execute("SELECT * FROM subscribers WHERE telegram_chat_id = ?", (str(chat_id),))
             row = cursor.fetchone()
             return dict(row) if row else None
+
+    # --- نظام الإحالات وبوابة الميزات (Referral Gate) ---
+
+    def get_system_setting(self, key: str, default: str = "") -> str:
+        """جلب قيمة إعداد من جدول الإعدادات"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT value FROM system_settings WHERE key = ?", (key,))
+            row = cursor.fetchone()
+            return row[0] if row else default
+
+    def set_system_setting(self, key: str, value: str):
+        """تحديث أو إنشاء إعداد في جدول الإعدادات"""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+            INSERT INTO system_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+            """, (key, value))
+            conn.commit()
+        _turso_sync("""
+        INSERT INTO system_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+        """, (key, value))
+
+    def is_referral_gate_enabled(self) -> bool:
+        """هل بوابة الإحالات مفعلة (حجب التفاصيل حتى الدعوة)"""
+        return self.get_system_setting("referral_gate_enabled", "0") == "1"
+
+    def get_referral_required_count(self) -> int:
+        """عدد الإحالات المطلوبة لفتح الميزات"""
+        try:
+            return int(self.get_system_setting("referral_gate_required", "5"))
+        except ValueError:
+            return 5
+
+    def check_referral_unlocked(self, chat_id: str) -> bool:
+        """هل المشترك فتح بوابة الإحالات (أحال العدد المطلوب أو تم فتحها يدوياً)"""
+        sub = self.get_subscriber(chat_id)
+        if not sub:
+            return False
+        # مفتوح يدوياً
+        if int(sub.get("referral_unlocked", 0)) == 1:
+            return True
+        # مفتوح بالإحالات
+        required = self.get_referral_required_count()
+        return int(sub.get("referral_count", 0)) >= required
+
+    def set_referral_unlocked(self, chat_id: str, unlocked: bool = True):
+        """فتح أو قفل بوابة الإحالات يدوياً لمشترك"""
+        val = 1 if unlocked else 0
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("UPDATE subscribers SET referral_unlocked = ? WHERE telegram_chat_id = ?", (val, str(chat_id)))
+            conn.commit()
+        _turso_sync("UPDATE subscribers SET referral_unlocked = ? WHERE telegram_chat_id = ?", (val, str(chat_id)))
 
     # --- تنبيهات الأسعار المخصصة (Price Watches) ---
 

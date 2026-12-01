@@ -260,6 +260,23 @@
 
         <!-- TAB 3: SUBSCRIBERS MANAGEMENT -->
         <section id="tab-subscribers" class="space-y-6 hidden">
+            <!-- Referral Gate Control Banner -->
+            <div class="bg-gradient-to-l from-amber-500/10 via-slate-800/70 to-slate-800/70 border border-amber-500/30 p-4 rounded-2xl flex flex-col md:flex-row gap-4 justify-between items-start md:items-center">
+                <div class="space-y-1">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span class="text-sm font-black text-white">🎁 بوابة حجب كشف تفاصيل المتاجر بالإحالات:</span>
+                        <span id="ref-gate-status-badge" class="px-2.5 py-0.5 rounded-full text-xs font-black bg-slate-700 text-slate-300 border border-slate-600">جاري التحميل...</span>
+                    </div>
+                    <p class="text-xs text-slate-300">عند التفعيل، يُحجب «اسم المتجر والموقع ورقم التواصل» عن جميع المشتركين حتى يدعو المشترك العدد المطلوب عبر رابطه الشخصي (أو تفتحه له يدوياً).</p>
+                </div>
+                <div class="flex items-center gap-2 flex-wrap">
+                    <label class="text-xs font-bold text-slate-300">الدعوات المطلوبة:</label>
+                    <input type="number" id="ref-gate-required-input" min="1" max="50" value="5" class="w-16 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-center text-sm font-bold text-amber-300">
+                    <button onclick="saveReferralGateSettings(null)" class="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold transition">حفظ العدد</button>
+                    <button id="ref-gate-toggle-btn" onclick="toggleReferralGate()" class="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition shadow-md">...</button>
+                </div>
+            </div>
+
             <div class="flex flex-col sm:flex-row gap-4 justify-between items-stretch sm:items-center bg-slate-800/40 p-4 rounded-xl border border-slate-700/60">
                 <div class="flex items-center gap-3">
                     <h3 class="text-base font-bold text-white flex items-center gap-2">
@@ -307,25 +324,49 @@
 
         <!-- TAB 4: BROADCAST MESSAGE -->
         <section id="tab-broadcast" class="space-y-6 hidden">
-            <div class="bg-slate-800/60 border border-slate-700/80 rounded-2xl p-6 max-w-3xl mx-auto space-y-6 shadow-sm">
-                <div>
-                    <h3 class="text-lg font-black text-white flex items-center gap-2">
-                        <i class="fa-solid fa-bullhorn text-emerald-400"></i>
-                        بث إشعار عام فوري لجميع المشتركين في تليجرام
-                    </h3>
-                    <p class="text-xs text-slate-400 mt-1">تصل هذه الرسالة فوراً في نفس اللحظة لهواتف كافة المشتركين المسجلين في البوت.</p>
+            <div class="bg-slate-800/60 border border-slate-700/80 rounded-2xl p-6 max-w-3xl mx-auto space-y-5 shadow-sm">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                        <h3 class="text-lg font-black text-white flex items-center gap-2">
+                            <i class="fa-solid fa-bullhorn text-emerald-400"></i>
+                            بث إشعار عام فوري لجميع المشتركين في تليجرام
+                        </h3>
+                        <p class="text-xs text-slate-400 mt-1">تصل هذه الرسالة فوراً لهواتف المشتركين — ويمكنك إرفاق زر «📤 مشاركة فورية على تليجرام» مع رابط الدعوة الشخصي لكل مشترك!</p>
+                    </div>
+                    <button type="button" onclick="fillReferralCampaignTemplate()" class="shrink-0 px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-300 text-xs font-black flex items-center gap-1.5 transition">
+                        <i class="fa-solid fa-gift"></i>
+                        تعبئة نص حملة دعوة 5 أصدقاء
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-900/60 p-3.5 rounded-xl border border-slate-700/70">
+                    <div>
+                        <label class="block text-[11px] font-bold text-slate-400 mb-1">الوجهة:</label>
+                        <select id="broadcast-target-select" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-emerald-500">
+                            <option value="subscribers">👥 جميع مشتركي البوت (مع رابط دعوة شخصي لكل مشترك)</option>
+                            <option value="channel">📢 قناة التليجرام العامة (@gaza_safaqat)</option>
+                        </select>
+                    </div>
+                    <div class="flex items-center sm:pt-4">
+                        <label class="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                            <input type="checkbox" id="broadcast-attach-share" checked class="w-4 h-4 rounded accent-emerald-500 cursor-pointer">
+                            <span class="text-xs font-bold text-emerald-300">إرفاق زر «📤 مشاركة فورية على تليجرام» أسفل النص</span>
+                        </label>
+                    </div>
                 </div>
 
                 <div class="space-y-2">
-                    <label class="text-xs font-bold text-slate-300">نص الرسالة أو الإشعار:</label>
-                    <textarea id="broadcast-msg-input" rows="5" placeholder="اكتب نص الإشعار هنا... مثال:
-عروض حصرية اليوم على المواد التموينية واللحوم في دير البلح وخانيونس، تصفحوها الآن عبر القائمة الرئيسية /menu" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-4 text-sm text-white focus:outline-none focus:border-emerald-500 leading-relaxed"></textarea>
+                    <div class="flex items-center justify-between flex-wrap gap-2">
+                        <label class="text-xs font-bold text-slate-300">نص الرسالة أو الإشعار:</label>
+                        <span class="text-[11px] text-slate-400">متغيرات تلقائية: <code class="text-amber-300">{name}</code> ، <code class="text-amber-300">{ref_count}</code> ، <code class="text-amber-300">{ref_link}</code></span>
+                    </div>
+                    <textarea id="broadcast-msg-input" rows="7" placeholder="اكتب نص الإشعار هنا... أو اضغط زر (تعبئة نص حملة دعوة 5 أصدقاء) بالأعلى" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-4 text-sm text-white focus:outline-none focus:border-emerald-500 leading-relaxed"></textarea>
                 </div>
 
-                <div class="flex items-center justify-between pt-2">
+                <div class="flex items-center justify-between pt-2 flex-wrap gap-3">
                     <span class="text-xs text-slate-400">
                         <i class="fa-solid fa-shield-halved text-emerald-400 ml-1"></i>
-                        الرسالة مشفرة ومحمية من النسخ وإعادة التوجيه
+                        الزر أسفل الرسالة يفتح نافذة المشاركة في تليجرام مباشرة برابط كل مشترك
                     </span>
                     <button onclick="sendBroadcast()" id="btn-broadcast" class="px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white font-bold text-sm flex items-center gap-2 shadow-lg shadow-emerald-500/20 transition">
                         <i class="fa-solid fa-paper-plane"></i>
@@ -1392,15 +1433,18 @@
                        </span>`
                     : '';
 
-                const refBadge = (s.referral_count && s.referral_count > 0)
-                    ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/20 text-amber-300 border border-amber-400/40" title="عدد الأصدقاء المنضمين عبر رابط دعوته">
-                           🎯 ${s.referral_count} دعوة
-                       </span>`
-                    : '';
+                const reqCount = window._refGateRequired || 5;
+                const refCnt = Number(s.referral_count || 0);
+                const isRefUnlocked = Number(s.referral_unlocked || 0) === 1 || refCnt >= reqCount;
+                const refBadge = `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black ${isRefUnlocked ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-amber-500/20 text-amber-300 border border-amber-400/40'}" title="عدد الأصدقاء المنضمين عبر رابط دعوته">${isRefUnlocked ? '🔓' : '🎯'} ${refCnt}/${reqCount}</span>`;
 
                 const statusBadge = s.subscription_status === 'trial'
                     ? `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">تجريبي مجاني</span>`
                     : `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">اشتراك مفعل</span>`;
+
+                const unlockBtnHtml = Number(s.referral_unlocked || 0) === 1
+                    ? `<button onclick="toggleSubReferralUnlock('${s.telegram_chat_id}', false)" class="px-2.5 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white text-xs font-bold transition" title="إلغاء الفتح اليدوي">🔒 قفل التفاصيل</button>`
+                    : `<button onclick="toggleSubReferralUnlock('${s.telegram_chat_id}', true)" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-slate-950 text-xs font-bold transition" title="فتح ميزة تفاصيل المتاجر لهذا المشترك يدوياً">🔓 فتح التفاصيل</button>`;
 
                 return `
                 <tr class="hover:bg-slate-800/40 transition ${isNew ? 'bg-rose-500/5' : ''}">
@@ -1416,13 +1460,14 @@
                     <td class="p-4">${statusBadge}</td>
                     <td class="p-4 text-xs text-slate-300 font-mono">${s.trial_ends_at || '-'}</td>
                     <td class="p-4 text-center">
-                        <div class="inline-flex items-center gap-2">
+                        <div class="inline-flex items-center gap-2 flex-wrap justify-center">
                             <button onclick="extendSub('${s.telegram_chat_id}', 7)" class="px-3 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white text-xs font-bold transition">
                                 +7 أيام مجانية
                             </button>
                             <button onclick="activateSub('${s.telegram_chat_id}')" class="px-3 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white text-xs font-bold transition">
                                 تفعيل دائم ✅
                             </button>
+                            ${unlockBtnHtml}
                         </div>
                     </td>
                 </tr>
@@ -1430,9 +1475,78 @@
             }).join('');
         }
 
+        async function loadReferralGateSettings() {
+            try {
+                const res = await fetch('/api/settings/referral_gate');
+                if (!res.ok) return;
+                const d = await res.json();
+                window._refGateEnabled = !!d.enabled;
+                window._refGateRequired = Number(d.required_count || 5);
+                const badge = document.getElementById('ref-gate-status-badge');
+                const btn = document.getElementById('ref-gate-toggle-btn');
+                const inp = document.getElementById('ref-gate-required-input');
+                if (inp) inp.value = window._refGateRequired;
+                if (badge) {
+                    if (window._refGateEnabled) {
+                        badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-black bg-rose-500/20 text-rose-300 border border-rose-500/40';
+                        badge.innerText = `🔒 مفعّلة — محجوب بدون ${window._refGateRequired} دعوات`;
+                    } else {
+                        badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+                        badge.innerText = '🔓 متوقفة — التفاصيل مفتوحة للجميع';
+                    }
+                }
+                if (btn) {
+                    if (window._refGateEnabled) {
+                        btn.className = 'px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition shadow-md';
+                        btn.innerText = '🔓 إيقاف الحجب (فتح للجميع)';
+                    } else {
+                        btn.className = 'px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition shadow-md';
+                        btn.innerText = '🔒 تفعيل الحجب الآن';
+                    }
+                }
+            } catch (e) { console.error(e); }
+        }
+
+        async function saveReferralGateSettings(forceEnabled) {
+            const enabled = forceEnabled !== null ? forceEnabled : !!window._refGateEnabled;
+            const reqCnt = Number(document.getElementById('ref-gate-required-input')?.value || 5);
+            try {
+                const res = await fetch('/api/settings/referral_gate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ enabled, required_count: reqCnt })
+                });
+                const d = await res.json();
+                if (!res.ok) throw new Error(d.detail || 'فشل الحفظ');
+                await loadReferralGateSettings();
+                renderSubscribers();
+                alert('✅ ' + d.message);
+            } catch (e) { alert('خطأ: ' + e.message); }
+        }
+
+        async function toggleReferralGate() {
+            const nextState = !window._refGateEnabled;
+            const msg = nextState
+                ? 'هل تريد تفعيل الحجب الآن؟ سيتم قفل كشف تفاصيل المتاجر على جميع المشتركين حتى يكمل كل منهم الدعوات المطلوبة.'
+                : 'هل تريد إيقاف الحجب وفتح تفاصيل المتاجر للجميع؟';
+            if (!confirm(msg)) return;
+            await saveReferralGateSettings(nextState);
+        }
+
+        async function toggleSubReferralUnlock(chatId, unlocked) {
+            try {
+                const res = await fetch(`/api/subscribers/${chatId}/referral_unlock?unlocked=${unlocked}`, { method: 'POST' });
+                const d = await res.json();
+                if (!res.ok) throw new Error(d.detail || 'فشل التحديث');
+                await loadSubscribers();
+                alert(d.message);
+            } catch (e) { alert('خطأ: ' + e.message); }
+        }
+
         async function loadSubscribers() {
             const tbody = document.getElementById('subs-table-body');
             try {
+                await loadReferralGateSettings();
                 const res = await fetch('/api/subscribers');
                 allSubs = await res.json();
                 renderSubscribers();
@@ -1472,14 +1586,38 @@
             } catch (e) { alert("خطأ: " + e.message); }
         }
 
+        function fillReferralCampaignTemplate() {
+            const reqCnt = window._refGateRequired || 5;
+            const box = document.getElementById('broadcast-msg-input');
+            const chk = document.getElementById('broadcast-attach-share');
+            if (chk) chk.checked = true;
+            box.value =
+`🎁 أهلاً بك يا {name} في رادار صفقات غزة!
+
+🔒 قريباً سيتم قفل ميزة «كشف اسم المتجر والموقع ورقم التواصل» لتكون حصرية للمشتركين النشطين فقط.
+
+✅ لفتح الميزة مجاناً مدى الحياة، شارك رابطك الشخصي مع ${reqCnt} من أهلك أو أصدقائك أو مجموعاتك:
+
+🎯 عدد دعواتك الحالية: {ref_count} / ${reqCnt}
+🔗 رابط دعوتك الشخصي:
+{ref_link}
+
+👇 اضغط زر «📤 مشاركة فورية على تليجرام» بالأسفل لإرساله بضغطة واحدة!`;
+        }
+
         // Broadcast to Telegram
         async function sendBroadcast() {
             const msg = document.getElementById('broadcast-msg-input').value.trim();
+            const attachShare = !!document.getElementById('broadcast-attach-share')?.checked;
+            const target = document.getElementById('broadcast-target-select')?.value || 'subscribers';
             if (!msg) {
                 alert("يرجى كتابة نص الإشعار أولاً");
                 return;
             }
-            if (!confirm("هل أنت متأكد من إرسال هذا البث فوراً لجميع المشتركين؟")) return;
+            const confirmMsg = target === 'channel'
+                ? "هل أنت متأكد من نشر هذا النص في قناة @gaza_safaqat؟"
+                : "هل أنت متأكد من إرسال هذا البث فوراً لجميع المشتركين؟";
+            if (!confirm(confirmMsg)) return;
 
             const btn = document.getElementById('btn-broadcast');
             btn.disabled = true;
@@ -1489,11 +1627,17 @@
                 const res = await fetch('/api/broadcast', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ message: msg })
+                    body: JSON.stringify({
+                        message: msg,
+                        attach_share_button: attachShare,
+                        target: target
+                    })
                 });
                 const data = await res.json();
                 if (res.ok) {
-                    alert(`✅ تم إرسال البث بنجاح إلى ${data.sent_count} مشترك.`);
+                    alert(target === 'channel'
+                        ? `✅ تم النشر في القناة بنجاح!`
+                        : `✅ تم إرسال البث بنجاح إلى ${data.sent_count} مشترك.`);
                     document.getElementById('broadcast-msg-input').value = '';
                 } else {
                     alert("تعذر إرسال البث: " + (data.detail || "خطأ غير معروف"));
@@ -2174,6 +2318,7 @@ https://safaqat-pi7r.onrender.com/gaza
             loadStats();
             loadDeals();
             loadAnalyticsAndSubmissions();
+            loadReferralGateSettings();
             // Pre-fetch subscribers to update tab counts and new badge immediately
             fetch('/api/subscribers').then(r => r.json()).then(data => {
                 allSubs = data || [];

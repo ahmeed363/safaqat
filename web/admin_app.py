@@ -154,6 +154,13 @@ class StoreUpdatePayload(BaseModel):
 
 class BroadcastPayload(BaseModel):
     message: str
+    attach_share_button: bool = False
+    button_text: Optional[str] = "📤 مشاركة فورية على تليجرام"
+    target: Optional[str] = "subscribers"  # subscribers | channel
+
+class ReferralGatePayload(BaseModel):
+    enabled: bool
+    required_count: int = 5
 
 class DigestSendPayload(BaseModel):
     image_base64: str
@@ -1078,26 +1085,117 @@ async def update_sub_status_endpoint(chat_id: str, status: str = Query("active")
         raise HTTPException(status_code=404, detail="المشترك غير موجود")
     return {"status": "ok", "message": f"تم تغيير حالة المشترك إلى {status}"}
 
+@app.get("/api/settings/referral_gate")
+async def get_referral_gate_settings(_: bool = Depends(require_admin)):
+    """جلب حالة بوابة الإحالات (حجب تفاصيل المتاجر حتى دعوة 5 أشخاص)"""
+    return {
+        "enabled": db.is_referral_gate_enabled(),
+        "required_count": db.get_referral_required_count(),
+    }
+
+@app.post("/api/settings/referral_gate")
+async def update_referral_gate_settings(payload: ReferralGatePayload, _: bool = Depends(require_admin)):
+    """تفعيل أو تعطيل بوابة الإحالات وتحديد العدد المطلوب"""
+    req_cnt = max(1, min(50, int(payload.required_count or 5)))
+    db.set_system_setting("referral_gate_enabled", "1" if payload.enabled else "0")
+    db.set_system_setting("referral_gate_required", str(req_cnt))
+    return {
+        "status": "ok",
+        "enabled": payload.enabled,
+        "required_count": req_cnt,
+        "message": f"{'تم تفعيل' if payload.enabled else 'تم إيقاف'} حجب تفاصيل المتاجر (المطلوب: {req_cnt} دعوات)",
+    }
+
+@app.post("/api/subscribers/{chat_id}/referral_unlock")
+async def toggle_sub_referral_unlock(chat_id: str, unlocked: bool = Query(True), _: bool = Depends(require_admin)):
+    """فتح أو قفل ميزة تفاصيل المتاجر يدوياً لمشترك محدد"""
+    if not db.get_subscriber(chat_id):
+        raise HTTPException(status_code=404, detail="المشترك غير موجود")
+    db.set_referral_unlocked(chat_id, unlocked=unlocked)
+    return {"status": "ok", "unlocked": unlocked, "message": "تم فتح الميزة للمشترك ✅" if unlocked else "تم إغلاق الميزة للمشترك 🔒"}
+
 @app.post("/api/broadcast")
 async def broadcast_endpoint(payload: BroadcastPayload, _: bool = Depends(require_admin)):
-    """بث إشعار عام من لوحة الويب إلى كافة مشتركي التليجرام"""
+    """بث إشعار عام من لوحة الويب إلى مشتركي التليجرام أو القناة مع دعم زر المشاركة الفورية"""
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    from bot.telegram_bot import get_referral_share_url
+
     token = settings.TELEGRAM_BOT_TOKEN
     if not token:
         raise HTTPException(status_code=500, detail="TELEGRAM_BOT_TOKEN غير مضبوط")
-    
+
     bot = Bot(token=token)
-    subs = db.get_active_subscribers()
-    sent_count = 0
-    
-    for sub in subs:
-        cid = str(sub["telegram_chat_id"])
+    btn_label = (payload.button_text or "📤 مشاركة فورية على تليجرام").strip()
+
+    async def _send_safe(target_chat_id: str, text_body: str, reply_markup=None, protect: bool = True):
         try:
             await bot.send_message(
-                chat_id=cid,
-                text=payload.message,
+                chat_id=target_chat_id,
+                text=text_body,
                 parse_mode="Markdown",
-                protect_content=True
+                reply_markup=reply_markup,
+                protect_content=protect,
+                disable_web_page_preview=True,
             )
+        except Exception:
+            await bot.send_message(
+                chat_id=target_chat_id,
+                text=text_body.replace("*", "").replace("`", ""),
+                reply_markup=reply_markup,
+                protect_content=protect,
+                disable_web_page_preview=True,
+            )
+
+    if payload.target == "channel":
+        channel_id = settings.TELEGRAM_BROADCAST_CHAT_ID or "@gaza_safaqat"
+        bot_link = "https://t.me/gaza_safaqat_bot?start=channel_share"
+        import urllib.parse
+        share_copy = (
+            "🛒 وفّر ع مصروف بيتك في غزة!\n"
+            "شوف أسعار وتخفيضات أكثر من 100 سوبرماركت ومول بالقطاع يومياً أول بأول مجاناً ⚡"
+        )
+        tg_share_url = f"https://t.me/share/url?url={urllib.parse.quote(bot_link)}&text={urllib.parse.quote(share_copy)}"
+        markup = (
+            InlineKeyboardMarkup([
+                [InlineKeyboardButton(btn_label, url=tg_share_url)],
+                [InlineKeyboardButton("🤖 افتح البوت وخذ رابط دعوتك", url="https://t.me/gaza_safaqat_bot")],
+            ])
+            if payload.attach_share_button
+            else None
+        )
+        text_body = (
+            payload.message
+            .replace("{ref_link}", bot_link)
+            .replace("{ref_count}", "0")
+            .replace("{name}", "أهلنا في غزة")
+        )
+        await _send_safe(str(channel_id), text_body, reply_markup=markup, protect=False)
+        return {"status": "ok", "sent_count": 1, "target": channel_id}
+
+    subs = db.get_active_subscribers()
+    sent_count = 0
+
+    for sub in subs:
+        cid = str(sub["telegram_chat_id"])
+        ref_link, tg_share_url = get_referral_share_url(cid)
+        ref_cnt = str(sub.get("referral_count") or 0)
+        full_name = str(sub.get("full_name") or "صديق صفقات")
+        text_body = (
+            payload.message
+            .replace("{ref_link}", f"`{ref_link}`")
+            .replace("{ref_count}", ref_cnt)
+            .replace("{name}", full_name)
+        )
+        markup = (
+            InlineKeyboardMarkup([
+                [InlineKeyboardButton(btn_label, url=tg_share_url)],
+                [InlineKeyboardButton("🎁 متابعة عداد دعواتي", callback_data="nav_share")],
+            ])
+            if payload.attach_share_button
+            else None
+        )
+        try:
+            await _send_safe(cid, text_body, reply_markup=markup, protect=True)
             sent_count += 1
         except Exception as e:
             print(f"[WebBroadcast] Error sending to {cid}: {e}")
