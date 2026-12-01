@@ -1,11 +1,10 @@
 import logging
-import math
 import os
 import shutil
 import subprocess
 import tempfile
 import wave
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -25,36 +24,25 @@ from database.db_manager import db
 
 logger = logging.getLogger(__name__)
 
-W, H = 1080, 1920
-FPS = 24  # 24 بدل 30 لتقليل عدد الفريمات وتسريع التوليد
-
-
-def _ease_out_cubic(t: float) -> float:
-    t = max(0.0, min(1.0, t))
-    return 1.0 - (1.0 - t) ** 3
-
-
-def _ease_out_back(t: float) -> float:
-    t = max(0.0, min(1.0, t))
-    c1 = 1.70158
-    c3 = c1 + 1.0
-    return 1.0 + c3 * ((t - 1.0) ** 3) + c1 * ((t - 1.0) ** 2)
+# أبعاد HD عمودية مثالية للريلز وسريعة الريندر على Render Free Tier
+W, H = 720, 1280
+FPS = 20
 
 
 def _load_reel_fonts() -> Dict[str, Any]:
     if os.path.exists(FONT_BLACK_PATH):
-        f_huge = _load_font(FONT_BLACK_PATH, 74)
-        f_title = _load_font(FONT_BLACK_PATH, 58)
-        f_price = _load_font(FONT_BLACK_PATH, 92)
-        f_pill = _load_font(FONT_BLACK_PATH, 30)
+        f_huge = _load_font(FONT_BLACK_PATH, 50)
+        f_title = _load_font(FONT_BLACK_PATH, 40)
+        f_price = _load_font(FONT_BLACK_PATH, 64)
+        f_pill = _load_font(FONT_BLACK_PATH, 21)
     else:
-        f_huge = f_title = f_price = f_pill = _load_font(FONT_BOLD_PATH, 40)
+        f_huge = f_title = f_price = f_pill = _load_font(FONT_BOLD_PATH, 28)
 
     if os.path.exists(FONT_BOLD_PATH):
-        f_sub = _load_font(FONT_BOLD_PATH, 34)
-        f_area = _load_font(FONT_BOLD_PATH, 32)
-        f_curr = _load_font(FONT_BOLD_PATH, 34)
-        f_cta = _load_font(FONT_BOLD_PATH, 32)
+        f_sub = _load_font(FONT_BOLD_PATH, 23)
+        f_area = _load_font(FONT_BOLD_PATH, 22)
+        f_curr = _load_font(FONT_BOLD_PATH, 24)
+        f_cta = _load_font(FONT_BOLD_PATH, 22)
     else:
         f_sub = f_area = f_curr = f_cta = f_title
 
@@ -71,7 +59,7 @@ def _load_reel_fonts() -> Dict[str, Any]:
 
 
 def _make_base_background() -> Image.Image:
-    """توليد خلفية رأسية عالية التدرج (1080×1920) مرة واحدة لسرعة الريندر"""
+    """توليد خلفية رأسية عالية التدرج (720×1280)"""
     y = np.linspace(0.0, 1.0, H, dtype=np.float32)[:, None]
     bg_top = np.array([4, 59, 47], dtype=np.float32)
     bg_mid = np.array([7, 23, 40], dtype=np.float32)
@@ -87,23 +75,20 @@ def _make_base_background() -> Image.Image:
         bg_mid * (1.0 - lower[..., None]) + bg_bot * lower[..., None],
     )
     arr = np.repeat(full_grad.astype(np.uint8), W, axis=1)
-    return Image.fromarray(arr, mode="RGB").convert("RGBA")
+    return Image.fromarray(arr, mode="RGB")
 
 
-def _draw_radar_rings(base: Image.Image, center_y: int, phase: float, accent=(16, 185, 129)) -> Image.Image:
-    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    od = ImageDraw.Draw(overlay)
+def _draw_radar_rings(draw: ImageDraw.ImageDraw, center_y: int, phase: float = 0.2, accent=(16, 185, 129)):
     for idx in range(4):
         prog = (phase + idx * 0.25) % 1.0
-        rad = int(130 + prog * 540)
-        alpha = int(52 * (1.0 - prog))
+        rad = int(90 + prog * 360)
+        alpha = int(48 * (1.0 - prog))
         if alpha > 2:
-            od.ellipse(
+            draw.ellipse(
                 [(W // 2 - rad, center_y - rad), (W // 2 + rad, center_y + rad)],
                 outline=(*accent, alpha),
-                width=3,
+                width=2,
             )
-    return Image.alpha_composite(base, overlay)
 
 
 def _draw_centered_text(draw: ImageDraw.ImageDraw, cx: int, y: int, raw_text: str, font: Any, fill: Any):
@@ -116,21 +101,18 @@ def _draw_centered_text(draw: ImageDraw.ImageDraw, cx: int, y: int, raw_text: st
 
 
 def _draw_top_bar(draw: ImageDraw.ImageDraw, fonts: Dict[str, Any], date_ar: str):
-    # شعار المنصة يميناً
-    draw.rounded_rectangle([(W - 430, 88), (W - 56, 158)], radius=35, fill=(6, 42, 46, 235), outline=(16, 185, 129, 210), width=3)
-    _draw_centered_text(draw, W - 243, 99, "رادار صفقات غزة", fonts["pill"], (110, 231, 183))
-    # التاريخ يساراً
-    draw.rounded_rectangle([(56, 88), (420, 158)], radius=35, fill=(251, 191, 36, 255))
-    _draw_centered_text(draw, 238, 99, date_ar, fonts["pill"], (15, 23, 42))
+    draw.rounded_rectangle([(W - 290, 58), (W - 38, 106)], radius=24, fill=(6, 42, 46, 235), outline=(16, 185, 129, 210), width=2)
+    _draw_centered_text(draw, W - 164, 65, "رادار صفقات غزة", fonts["pill"], (110, 231, 183))
+    draw.rounded_rectangle([(38, 58), (280, 106)], radius=24, fill=(251, 191, 36, 255))
+    _draw_centered_text(draw, 159, 65, date_ar, fonts["pill"], (15, 23, 42))
 
 
 def _synthesize_reel_audio(wav_path: str, total_sec: float, slide_times: List[float]):
     """توليد خلفية صوتية هادئة مع نغمة نقية عند انتقال كل بطاقة"""
-    sr = 44100
+    sr = 22050  # 22kHz خفيف وسريع وكافٍ تماماً لـ AAC 96k
     n_samples = int(total_sec * sr)
     t = np.linspace(0.0, total_sec, n_samples, endpoint=False, dtype=np.float32)
 
-    # نبض إيقاعي خفيف جداً + باد دافئ غير مزعج
     pad = (
         0.045 * np.sin(2.0 * np.pi * 196.0 * t)
         + 0.035 * np.sin(2.0 * np.pi * 246.94 * t)
@@ -140,7 +122,6 @@ def _synthesize_reel_audio(wav_path: str, total_sec: float, slide_times: List[fl
     sub_pulse = 0.09 * np.sin(2.0 * np.pi * 78.0 * t) * beat_env
     audio = pad + sub_pulse
 
-    # نغمة انتقال ناعمة عند بداية كل شريحة
     notes = [523.25, 587.33, 659.25, 698.46, 783.99, 880.0, 987.77, 1046.5]
     for i, st in enumerate(slide_times):
         start_idx = int(st * sr)
@@ -152,7 +133,6 @@ def _synthesize_reel_audio(wav_path: str, total_sec: float, slide_times: List[fl
         chime = 0.18 * np.sin(2.0 * np.pi * freq * dt) * np.exp(-11.0 * dt)
         audio[start_idx:start_idx + dur_idx] += chime
 
-    # تلاشي ناعم في النهاية
     fade_len = min(int(0.8 * sr), n_samples)
     audio[-fade_len:] *= np.linspace(1.0, 0.0, fade_len, dtype=np.float32)
     pcm = np.clip(audio * 32767.0, -32767, 32767).astype(np.int16)
@@ -241,9 +221,95 @@ def _get_ffmpeg_exe() -> str:
         return path
     except Exception as e:
         logger.warning(f"imageio-ffmpeg fallback failed: {e}")
-    # آخر محاولة - ممكن يكون في PATH بدون shutil.which
-    logger.warning("ffmpeg not found - using bare 'ffmpeg' command")
     return "ffmpeg"
+
+
+def _render_intro_slide(base_bg: Image.Image, fonts: Dict[str, Any], date_ar: str, stores_count: int, n_deals: int) -> Image.Image:
+    frame = base_bg.copy()
+    draw = ImageDraw.Draw(frame, "RGBA")
+    _draw_radar_rings(draw, center_y=430, phase=0.2)
+    _draw_top_bar(draw, fonts, date_ar)
+
+    draw.rounded_rectangle([(155, 365), (565, 418)], radius=26, fill=(251, 191, 36, 255))
+    _draw_centered_text(draw, W // 2, 375, "تحديث حي لأسواق غزة", fonts["pill"], (15, 23, 42))
+
+    _draw_centered_text(draw, W // 2, 465, "أهم وأرخص الأسعار", fonts["huge"], (255, 255, 255))
+    _draw_centered_text(draw, W // 2, 545, "في قطاع غزة اليوم", fonts["huge"], (52, 211, 153))
+
+    draw.rounded_rectangle([(75, 675), (W - 75, 755)], radius=22, fill=(15, 23, 42, 225), outline=(16, 185, 129, 180), width=2)
+    _draw_centered_text(draw, W // 2, 698, f"رصد آلي من أكثر من {stores_count} متجر وسوبرماركت", fonts["sub"], (226, 232, 240))
+
+    _draw_centered_text(draw, W // 2, 1080, f"شاهد أقوى {n_deals} عروض الآن", fonts["sub"], (251, 191, 36))
+    return frame
+
+
+def _render_deal_slide(base_bg: Image.Image, fonts: Dict[str, Any], date_ar: str, deal: Dict[str, Any], idx: int, n_deals: int) -> Image.Image:
+    frame = base_bg.copy()
+    draw = ImageDraw.Draw(frame, "RGBA")
+    _draw_radar_rings(draw, center_y=610, phase=(idx * 0.17) % 1.0)
+    _draw_top_bar(draw, fonts, date_ar)
+
+    # شريط التقدم العلوي
+    bar_y, seg_gap = 152, 10
+    seg_w = (W - 76 - seg_gap * (n_deals - 1)) // n_deals
+    for si in range(n_deals):
+        sx = 38 + si * (seg_w + seg_gap)
+        col = (16, 185, 129, 255) if si < idx else ((251, 191, 36, 255) if si == idx else (30, 41, 59, 220))
+        draw.rounded_rectangle([(sx, bar_y), (sx + seg_w, bar_y + 8)], radius=4, fill=col)
+
+    _draw_centered_text(draw, W // 2, 190, f"عرض رقم {idx + 1} من {n_deals}", fonts["area"], (148, 163, 184))
+
+    card_x, card_y, card_w, card_h = 48, 275, W - 96, 645
+    is_p = deal.get("is_partner", False)
+    border_col = (251, 191, 36, 240) if is_p else (16, 185, 129, 210)
+    draw.rounded_rectangle([(card_x, card_y), (card_x + card_w, card_y + card_h)], radius=30, fill=(15, 23, 42, 240), outline=border_col, width=4)
+    draw.rounded_rectangle([(card_x + 80, card_y), (card_x + card_w - 80, card_y + 8)], radius=4, fill=border_col)
+
+    area_label = f"{deal['area']} - شريك معتمد" if is_p else deal["area"]
+    draw.rounded_rectangle([(140, card_y + 52), (W - 140, card_y + 104)], radius=26, fill=(6, 78, 59, 235), outline=(52, 211, 153, 200), width=2)
+    _draw_centered_text(draw, W // 2, card_y + 62, area_label, fonts["area"], (167, 243, 208))
+
+    lines = _wrap_arabic_lines(draw, deal["product_name"], fonts["title"], card_w - 72, 2)
+    prod_start_y = card_y + (165 if len(lines) == 2 else 190)
+    for li, ln in enumerate(lines):
+        _draw_centered_text(draw, W // 2, prod_start_y + li * 58, ln, fonts["title"], (255, 255, 255))
+
+    px, py, pw, ph = 185, card_y + 340, W - 370, 162
+    draw.rounded_rectangle([(px, py), (px + pw, py + ph)], radius=28, fill=(6, 62, 52, 245), outline=(251, 191, 36, 255), width=4)
+    _draw_centered_text(draw, W // 2, py + 15, deal["price"], fonts["price"], (251, 191, 36))
+    _draw_centered_text(draw, W // 2, py + 105, deal["currency"], fonts["curr"], (241, 245, 249))
+
+    if deal.get("drop_pct"):
+        draw.rounded_rectangle([(170, card_y + 536), (W - 170, card_y + 584)], radius=18, fill=(5, 150, 105, 255))
+        _draw_centered_text(draw, W // 2, card_y + 544, f"أرخص بـ {deal['drop_pct']}% من متوسط السوق", fonts["pill"], (255, 255, 255))
+
+    _draw_centered_text(draw, W // 2, 1015, "تفاصيل المحل وأرقام التوصيل في أول تعليق", fonts["sub"], (251, 191, 36))
+    _draw_centered_text(draw, W // 2, 1075, "تصفح كافة الأسعار مجاناً على صفحة رادار صفقات غزة", fonts["area"], (148, 163, 184))
+    return frame
+
+
+def _render_outro_slide(base_bg: Image.Image, fonts: Dict[str, Any], date_ar: str) -> Image.Image:
+    frame = base_bg.copy()
+    draw = ImageDraw.Draw(frame, "RGBA")
+    _draw_radar_rings(draw, center_y=620, phase=0.45)
+    _draw_top_bar(draw, fonts, date_ar)
+
+    _draw_centered_text(draw, W // 2, 285, "لا تدفع زيادة!", fonts["huge"], (251, 191, 36))
+    _draw_centered_text(draw, W // 2, 365, "قارن أرخص أسعار غزة يومياً مجاناً", fonts["title"], (255, 255, 255))
+
+    cta_boxes = [
+        (505, (5, 150, 105, 245), "قناة العروض اللحظية على تليجرام:", "@gaza_safaqat"),
+        (675, (2, 132, 199, 245), "بوت البحث وتنبيهات السعر:", "@gaza_safaqat_bot"),
+        (845, (217, 119, 6, 245), "دليل الأسعار الحي بالموقع:", "safaqat-pi7r.onrender.com/gaza"),
+    ]
+    for cy, col, lbl, val in cta_boxes:
+        draw.rounded_rectangle([(64, cy), (W - 64, cy + 128)], radius=24, fill=col, outline=(255, 255, 255, 110), width=2)
+        _draw_centered_text(draw, W // 2, cy + 18, lbl, fonts["area"], (241, 245, 249))
+        bb = draw.textbbox((0, 0), val, font=fonts["cta"])
+        draw.text((W // 2 - (bb[2] - bb[0]) // 2, cy + 68), val, fill=(255, 255, 255), font=fonts["cta"])
+
+    _draw_centered_text(draw, W // 2, 1070, "شارك الفيديو مع أهلك في غزة لتعم الفائدة", fonts["sub"], (167, 243, 208))
+    return frame
 
 
 def generate_daily_reel_video(
@@ -251,17 +317,17 @@ def generate_daily_reel_video(
     deals: Optional[List[Dict[str, Any]]] = None,
     date_ar: Optional[str] = None,
     stores_count: Optional[int] = None,
+    progress_cb: Optional[Callable[[str], None]] = None,
 ) -> str:
-    """توليد فيديو ريلز عمودي احترافي (1080×1920 MP4) لأسعار اليوم"""
-    import gc
-    logger.info("=== بداية توليد فيديو الريلز ===")
+    """توليد فيديو ريلز عمودي احترافي (720×1280 MP4) سريع عبر شرائح + انتقالات FFmpeg xfade"""
+    logger.info("=== بداية توليد فيديو الريلز السريع ===")
+    if progress_cb:
+        progress_cb("جاري اختيار أقوى عروض اليوم...")
 
     if deals is None:
         deals = fetch_today_reel_deals(limit=6)
     if not deals:
         raise ValueError("لا توجد صفقات كافية لتوليد الفيديو")
-
-    logger.info(f"عدد الصفقات المختارة: {len(deals)}")
 
     if stores_count is None:
         try:
@@ -276,197 +342,102 @@ def generate_daily_reel_video(
         now_gaza = get_gaza_now()
         date_ar = f"{now_gaza.day} {MONTHS_AR.get(now_gaza.month, '')} {now_gaza.year}"
 
-    # التحقق من وجود ffmpeg قبل البدء
     ffmpeg_exe = _get_ffmpeg_exe()
     try:
-        result = subprocess.run([ffmpeg_exe, "-version"], capture_output=True, timeout=10)
-        logger.info(f"ffmpeg version check: return code {result.returncode}")
+        flt = subprocess.run([ffmpeg_exe, "-filters"], capture_output=True, text=True, timeout=10)
+        has_xfade = "xfade" in (flt.stdout or "")
     except FileNotFoundError:
-        raise RuntimeError(f"ffmpeg غير موجود في المسار: {ffmpeg_exe} - يرجى تثبيت ffmpeg على السيرفر")
-    except Exception as e:
-        logger.warning(f"ffmpeg version check warning: {e}")
+        raise RuntimeError(f"ffmpeg غير موجود في المسار: {ffmpeg_exe}")
+    except Exception:
+        has_xfade = False
+
+    if progress_cb:
+        progress_cb("جاري تصميم شرائح العرض والموسيقى...")
 
     fonts = _load_reel_fonts()
-    logger.info("تم تحميل الخطوط بنجاح")
     base_bg = _make_base_background()
-    logger.info("تم توليد الخلفية")
-
-    intro_sec = 2.6
-    slide_sec = 2.5
-    outro_sec = 3.6
     n_deals = len(deals)
-    total_sec = intro_sec + n_deals * slide_sec + outro_sec
-    total_frames = int(round(total_sec * FPS))
 
-    logger.info(f"إجمالي: {total_sec:.1f} ثانية، {total_frames} فريم @ {FPS} fps")
+    intro_dur = 2.4
+    slide_dur = 2.2
+    outro_dur = 3.0
+    xf = 0.35
 
-    slide_times = [intro_sec + i * slide_sec for i in range(n_deals)] + [intro_sec + n_deals * slide_sec]
+    durations = [intro_dur] + [slide_dur] * n_deals + [outro_dur]
+    total_slides = len(durations)
+    # الطول الفعلي بعد تداخل الانتقالات
+    total_sec = sum(durations) - (xf * (total_slides - 1) if has_xfade else 0.0)
+
+    slide_times = []
+    acc = 0.0
+    for i in range(total_slides - 1):
+        acc += durations[i] - (xf if has_xfade else 0.0)
+        slide_times.append(acc)
 
     os.makedirs(os.path.dirname(os.path.abspath(output_mp4_path)), exist_ok=True)
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
-        wav_path = tf.name
+    tmp_dir = tempfile.mkdtemp(prefix="reel_slides_")
 
     try:
-        _synthesize_reel_audio(wav_path, total_sec, slide_times)
-        logger.info("تم توليد الصوت")
+        slide_paths: List[str] = []
+        intro_im = _render_intro_slide(base_bg, fonts, date_ar, stores_count, n_deals)
+        p0 = os.path.join(tmp_dir, "slide_0.png")
+        intro_im.save(p0, format="PNG")
+        slide_paths.append(p0)
 
-        cmd = [
-            ffmpeg_exe, "-y",
-            "-f", "rawvideo", "-vcodec", "rawvideo",
-            "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
-            "-i", "-",
-            "-i", wav_path,
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-crf", "23",
+        for idx, deal in enumerate(deals):
+            im = _render_deal_slide(base_bg, fonts, date_ar, deal, idx, n_deals)
+            pi = os.path.join(tmp_dir, f"slide_{idx + 1}.png")
+            im.save(pi, format="PNG")
+            slide_paths.append(pi)
+
+        outro_im = _render_outro_slide(base_bg, fonts, date_ar)
+        p_last = os.path.join(tmp_dir, f"slide_{total_slides - 1}.png")
+        outro_im.save(p_last, format="PNG")
+        slide_paths.append(p_last)
+
+        wav_path = os.path.join(tmp_dir, "audio.wav")
+        _synthesize_reel_audio(wav_path, total_sec, slide_times)
+
+        if progress_cb:
+            progress_cb("جاري دمج الفيديو والانتقالات...")
+
+        cmd = [ffmpeg_exe, "-y"]
+        for i, sp in enumerate(slide_paths):
+            cmd += ["-loop", "1", "-t", f"{durations[i]:.2f}", "-i", sp]
+        cmd += ["-i", wav_path]
+
+        if has_xfade:
+            fc_parts = [f"[{i}:v]fps={FPS},format=yuv420p[v{i}]" for i in range(total_slides)]
+            cur = "[v0]"
+            offset = durations[0] - xf
+            transitions = ["slideup", "slideright", "smoothleft", "slideup", "slideright", "smoothleft", "fade"]
+            for i in range(1, total_slides):
+                nxt = f"[v{i}]"
+                out_lbl = "[vout]" if i == total_slides - 1 else f"[x{i}]"
+                tr = transitions[(i - 1) % len(transitions)]
+                fc_parts.append(f"{cur}{nxt}xfade=transition={tr}:duration={xf:.2f}:offset={offset:.2f}{out_lbl}")
+                cur = out_lbl
+                offset += durations[i] - xf
+        else:
+            inputs_concat = "".join(f"[{i}:v]" for i in range(total_slides))
+            fc_parts = [f"{inputs_concat}concat=n={total_slides}:v=1:a=0,fps={FPS},format=yuv420p[vout]"]
+
+        cmd += [
+            "-filter_complex", ";".join(fc_parts),
+            "-map", "[vout]", "-map", f"{total_slides}:a",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", "-threads", "1",
             "-c:a", "aac", "-b:a", "96k",
             "-shortest", "-movflags", "+faststart",
             output_mp4_path,
         ]
-        logger.info(f"أمر ffmpeg: {' '.join(cmd[:6])}...")
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
-        for f_idx in range(total_frames):
-            t_sec = f_idx / float(FPS)
-            frame = _draw_radar_rings(base_bg, center_y=640 if t_sec < intro_sec else 920, phase=t_sec * 0.45)
-            draw = ImageDraw.Draw(frame)
-            _draw_top_bar(draw, fonts, date_ar)
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        if res.returncode != 0:
+            raise RuntimeError(f"ffmpeg failed ({res.returncode}): {(res.stderr or '')[-400:]}")
 
-            if t_sec < intro_sec:
-                # --- مشهد البداية (Intro Slam) ---
-                p1 = _ease_out_cubic(t_sec / 0.65)
-                p2 = _ease_out_back(max(0.0, t_sec - 0.25) / 0.7)
-                y_off = int((1.0 - p1) * 90)
-
-                # كبسولة تنبيه سريعة
-                draw.rounded_rectangle([(240, 560 + y_off), (840, 636 + y_off)], radius=38, fill=(251, 191, 36, 255))
-                _draw_centered_text(draw, W // 2, 574 + y_off, "تحديث حي لأسواق غزة", fonts["pill"], (15, 23, 42))
-
-                _draw_centered_text(draw, W // 2, 700 + y_off, "أهم وأرخص الأسعار", fonts["huge"], (255, 255, 255))
-                _draw_centered_text(draw, W // 2, 815 + y_off, "في قطاع غزة اليوم", fonts["huge"], (52, 211, 153))
-
-                if t_sec > 0.35:
-                    sub_y = int(1010 + (1.0 - min(1.0, p2)) * 60)
-                    draw.rounded_rectangle([(120, sub_y), (W - 120, sub_y + 118)], radius=28, fill=(15, 23, 42, 225), outline=(16, 185, 129, 170), width=3)
-                    _draw_centered_text(draw, W // 2, sub_y + 34, f"رصد آلي من أكثر من {stores_count} متجر وسوبرماركت", fonts["sub"], (226, 232, 240))
-
-                _draw_centered_text(draw, W // 2, 1650, "شاهد أقوى 6 عروض الآن 👇", fonts["sub"], (251, 191, 36))
-
-            elif t_sec < intro_sec + n_deals * slide_sec:
-                # --- مشاهد الصفقات (6 شرائح متحركة) ---
-                rel = t_sec - intro_sec
-                idx = min(n_deals - 1, int(rel // slide_sec))
-                local_t = rel - idx * slide_sec
-                deal = deals[idx]
-
-                # شريط التقدم العلوي
-                bar_y, seg_gap = 225, 14
-                seg_w = (W - 112 - seg_gap * (n_deals - 1)) // n_deals
-                for si in range(n_deals):
-                    sx = 56 + si * (seg_w + seg_gap)
-                    draw.rounded_rectangle([(sx, bar_y), (sx + seg_w, bar_y + 10)], radius=5, fill=(30, 41, 59, 220))
-                    if si < idx:
-                        draw.rounded_rectangle([(sx, bar_y), (sx + seg_w, bar_y + 10)], radius=5, fill=(16, 185, 129, 255))
-                    elif si == idx:
-                        fill_w = max(8, int(seg_w * min(1.0, local_t / slide_sec)))
-                        draw.rounded_rectangle([(sx, bar_y), (sx + fill_w, bar_y + 10)], radius=5, fill=(251, 191, 36, 255))
-
-                _draw_centered_text(draw, W // 2, 285, f"عرض رقم {idx + 1} من {n_deals}", fonts["area"], (148, 163, 184))
-
-                # حركة انزلاق البطاقة
-                enter = _ease_out_cubic(local_t / 0.45)
-                card_y = int(420 + (1.0 - enter) * 140)
-                card_x, card_w, card_h = 72, W - 144, 960
-                is_p = deal.get("is_partner", False)
-                border_col = (251, 191, 36, 240) if is_p else (16, 185, 129, 210)
-
-                draw.rounded_rectangle(
-                    [(card_x, card_y), (card_x + card_w, card_y + card_h)],
-                    radius=44,
-                    fill=(15, 23, 42, 242),
-                    outline=border_col,
-                    width=5,
-                )
-                # شريط ذهبي/زمردي أعلى البطاقة
-                draw.rounded_rectangle([(card_x + 120, card_y), (card_x + card_w - 120, card_y + 10)], radius=5, fill=border_col)
-
-                # كبسولة المنطقة
-                area_label = f"{deal['area']} - شريك معتمد" if is_p else deal["area"]
-                draw.rounded_rectangle([(240, card_y + 76), (W - 240, card_y + 150)], radius=37, fill=(6, 78, 59, 235), outline=(52, 211, 153, 200), width=3)
-                _draw_centered_text(draw, W // 2, card_y + 92, area_label, fonts["area"], (167, 243, 208))
-
-                # اسم السلعة
-                lines = _wrap_arabic_lines(draw, deal["product_name"], fonts["title"], card_w - 110, 2)
-                prod_start_y = card_y + (260 if len(lines) == 2 else 295)
-                for li, ln in enumerate(lines):
-                    _draw_centered_text(draw, W // 2, prod_start_y + li * 86, ln, fonts["title"], (255, 255, 255))
-
-                # كبسولة السعر المتحركة (Scale Bounce)
-                pop = _ease_out_back(max(0.0, local_t - 0.15) / 0.5)
-                pill_scale = 0.75 + 0.25 * pop
-                pw = int(520 * pill_scale)
-                ph = int(235 * pill_scale)
-                px = (W - pw) // 2
-                py = card_y + 520 + (235 - ph) // 2
-                draw.rounded_rectangle([(px, py), (px + pw, py + ph)], radius=40, fill=(6, 62, 52, 245), outline=(251, 191, 36, 255), width=5)
-                _draw_centered_text(draw, W // 2, py + 24, deal["price"], fonts["price"], (251, 191, 36))
-                _draw_centered_text(draw, W // 2, py + 150, deal["currency"], fonts["curr"], (241, 245, 249))
-
-                # شارة نسبة التوفير إن وجدت
-                if deal.get("drop_pct"):
-                    draw.rounded_rectangle([(260, card_y + 795), (W - 260, card_y + 862)], radius=24, fill=(5, 150, 105, 255))
-                    _draw_centered_text(draw, W // 2, card_y + 806, f"أرخص بـ {deal['drop_pct']}% من متوسط السوق", fonts["pill"], (255, 255, 255))
-
-                _draw_centered_text(draw, W // 2, 1540, "تفاصيل المحل وأرقام التوصيل في أول تعليق", fonts["sub"], (251, 191, 36))
-                _draw_centered_text(draw, W // 2, 1620, "تصفح كافة الأسعار مجاناً على صفحة رادار صفقات غزة", fonts["area"], (148, 163, 184))
-
-            else:
-                # --- مشهد الخاتمة (Outro CTA) ---
-                rel = t_sec - (intro_sec + n_deals * slide_sec)
-                p = _ease_out_cubic(rel / 0.6)
-                y_off = int((1.0 - p) * 70)
-
-                _draw_centered_text(draw, W // 2, 430 + y_off, "لا تدفع زيادة!", fonts["huge"], (251, 191, 36))
-                _draw_centered_text(draw, W // 2, 550 + y_off, "قارن أرخص أسعار غزة يومياً مجاناً", fonts["title"], (255, 255, 255))
-
-                cta_boxes = [
-                    (760, (5, 150, 105, 245), "دليل الأسعار الحي بالموقع:", "safaqat-pi7r.onrender.com/gaza"),
-                    (1010, (2, 132, 199, 245), "بوت البحث وتنبيهات السعر:", "@gaza_safaqat_bot"),
-                    (1260, (217, 119, 6, 245), "قناة العروض اليومية:", "@gaza_safaqat"),
-                ]
-                for idx_c, (cy, col, lbl, val) in enumerate(cta_boxes):
-                    cp = _ease_out_cubic(max(0.0, rel - idx_c * 0.22) / 0.45)
-                    box_y = int(cy + (1.0 - cp) * 60)
-                    draw.rounded_rectangle([(96, box_y), (W - 96, box_y + 190)], radius=34, fill=col, outline=(255, 255, 255, 110), width=3)
-                    _draw_centered_text(draw, W // 2, box_y + 28, lbl, fonts["area"], (241, 245, 249))
-                    # القيم اللاتينية لا تحتاج إعادة ترتيب
-                    bb = draw.textbbox((0, 0), val, font=fonts["cta"])
-                    draw.text((W // 2 - (bb[2] - bb[0]) // 2, box_y + 100), val, fill=(255, 255, 255), font=fonts["cta"])
-
-                _draw_centered_text(draw, W // 2, 1600, "شارك الفيديو مع أهلك في غزة لتعم الفائدة", fonts["sub"], (167, 243, 208))
-
-            rgb_bytes = frame.convert("RGB").tobytes()
-            proc.stdin.write(rgb_bytes)
-
-            # تحرير الذاكرة كل 50 فريم
-            if f_idx % 50 == 0:
-                gc.collect()
-                if f_idx > 0:
-                    logger.info(f"  تم توليد {f_idx}/{total_frames} فريم...")
-
-        proc.stdin.close()
-        logger.info("تم إرسال جميع الفريمات لـ ffmpeg، بانتظار الإنتهاء...")
-        stderr = proc.stderr.read().decode("utf-8", errors="ignore")
-        ret = proc.wait()
-        if ret != 0:
-            logger.error(f"ffmpeg failed ({ret}): {stderr[-600:]}")
-            raise RuntimeError(f"ffmpeg failed ({ret}): {stderr[-400:]}")
-        
         file_size = os.path.getsize(output_mp4_path) if os.path.exists(output_mp4_path) else 0
-        logger.info(f"=== تم توليد الفيديو بنجاح: {file_size / 1024:.0f} KB ===")
+        logger.info(f"=== تم توليد الفيديو السريع بنجاح: {file_size / 1024:.0f} KB ===")
     finally:
-        if os.path.exists(wav_path):
-            try:
-                os.remove(wav_path)
-            except Exception:
-                pass
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
     return output_mp4_path

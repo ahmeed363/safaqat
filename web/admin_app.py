@@ -788,7 +788,7 @@ def _safe_unlink(path: str):
 
 
 # --- Reel background job state ---
-_reel_job: Dict[str, Any] = {"status": "idle", "path": None, "error": None}
+_reel_job: Dict[str, Any] = {"status": "idle", "path": None, "error": None, "progress": ""}
 _reel_lock = None  # Created lazily inside the event loop
 
 async def _get_reel_lock():
@@ -814,16 +814,22 @@ async def _reel_generate_bg():
     _reel_job["status"] = "generating"
     _reel_job["path"] = out_path
     _reel_job["error"] = None
+    _reel_job["progress"] = "جاري تحضير الفيديو..."
     
+    def _on_progress(msg: str):
+        _reel_job["progress"] = msg
+
     try:
         logger.info(f"[reel bg] بداية التوليد -> {out_path}")
-        await asyncio.to_thread(generate_daily_reel_video, out_path)
+        await asyncio.to_thread(generate_daily_reel_video, out_path, None, None, None, _on_progress)
         _reel_job["status"] = "ready"
+        _reel_job["progress"] = "جاهز للتحميل ✅"
         logger.info(f"[reel bg] تم التوليد بنجاح: {os.path.getsize(out_path)} bytes")
     except Exception as e:
         logger.error(f"[reel bg] فشل التوليد: {e}")
         _reel_job["status"] = "error"
         _reel_job["error"] = f"{type(e).__name__}: {e}"
+        _reel_job["progress"] = ""
         _safe_unlink(out_path)
         _reel_job["path"] = None
 
@@ -833,7 +839,7 @@ async def start_reel_generation(_: bool = Depends(require_admin)):
     """بدء توليد الفيديو في الخلفية (بدون انتظار) - يعود فوراً"""
     lock = await _get_reel_lock()
     if lock.locked():
-        return {"status": _reel_job["status"], "message": "التوليد قيد التنفيذ بالفعل"}
+        return {"status": _reel_job["status"], "progress": _reel_job.get("progress", ""), "message": "التوليد قيد التنفيذ بالفعل"}
     
     async def run():
         async with lock:
@@ -846,7 +852,7 @@ async def start_reel_generation(_: bool = Depends(require_admin)):
 @app.get("/api/reel/status")
 async def reel_status(_: bool = Depends(require_admin)):
     """فحص حالة توليد الفيديو"""
-    result = {"status": _reel_job["status"]}
+    result = {"status": _reel_job["status"], "progress": _reel_job.get("progress", "")}
     if _reel_job["status"] == "error":
         result["error"] = _reel_job.get("error", "خطأ غير معروف")
     if _reel_job["status"] == "ready" and _reel_job.get("path") and os.path.exists(_reel_job["path"]):
@@ -898,6 +904,7 @@ async def send_daily_reel_to_telegram(target: str = Query("channel"), _: bool = 
             f"🤖 ابحث عن أي سلعة أو فعّل تنبيهات نزول الأسعار:\n"
             f"@gaza_safaqat_bot"
         )
+        from core.reel_generator import W, H
         async with httpx.AsyncClient(timeout=180.0) as client:
             with open(out_path, "rb") as vf:
                 res = await client.post(
@@ -905,8 +912,8 @@ async def send_daily_reel_to_telegram(target: str = Query("channel"), _: bool = 
                     data={
                         "chat_id": str(chat_id),
                         "caption": caption,
-                        "width": 1080,
-                        "height": 1920,
+                        "width": W,
+                        "height": H,
                         "supports_streaming": "true",
                     },
                     files={"video": ("safaqat_reel_today.mp4", vf, "video/mp4")},
