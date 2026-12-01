@@ -86,7 +86,7 @@ def format_price(price_val, currency_val: str = "ILS") -> str:
 
 def render_deal_card(deal: dict, is_admin: bool = False, is_broadcast: bool = False, compact: bool = False) -> str:
     """توليد بطاقة العرض بتصميم جذاب، واضح، ومنظم يدعم النمط المختصر (سلعة + سعر) والنمط الكامل"""
-    product = deal.get("product_name", "صفقة تجارية").strip()
+    product = str(deal.get("product_name") or "صفقة تجارية").strip()
     price_formatted = format_price(deal.get("price", 0), deal.get("currency", "ILS"))
     store = deal.get("store_name") or "أحد المتاجر في غزة"
     location = deal.get("location") or "قطاع غزة"
@@ -96,7 +96,7 @@ def render_deal_card(deal: dict, is_admin: bool = False, is_broadcast: bool = Fa
         time_str = format_post_timestamp(int(ctime))
     else:
         time_str = deal.get("post_time_text") or format_deal_time(deal.get("created_at"))
-    summary = deal.get("summary_ar", "").strip()
+    summary = str(deal.get("summary_ar") or "").strip()
     phone = str(deal.get("phone_contact") or "").strip()
     if phone in ["None", "غير متوفر", "لا يوجد"]:
         phone = ""
@@ -166,6 +166,45 @@ def get_referral_share_url(chat_id: str) -> tuple[str, str]:
     )
     tg_share_url = f"https://t.me/share/url?url={urllib.parse.quote(ref_link)}&text={urllib.parse.quote(share_text)}"
     return ref_link, tg_share_url
+
+
+def build_deal_share_url(deal: dict, chat_id: str) -> str:
+    """توليد رابط مشاركة عرض محدد لصديق مع تضمين معرف الداعي تلقائياً"""
+    deal_id = deal.get("id")
+    product = str(deal.get("product_name") or "عرض مميز").strip()
+    price_formatted = format_price(deal.get("price", 0), deal.get("currency", "ILS"))
+    try:
+        from core.digest_scheduler import extract_general_area
+        area = extract_general_area(deal.get("location", ""), deal.get("store_area", ""))
+    except Exception:
+        area = str(deal.get("location") or "قطاع غزة").strip()
+
+    start_param = f"d_{deal_id}_r_{chat_id}" if deal_id else f"ref_{chat_id}"
+    target_url = f"https://t.me/gaza_safaqat_bot?start={start_param}"
+    share_text = (
+        f"🔥 شوف هذا السعر اليوم في غزة:\n"
+        f"🛍️ {product} — {price_formatted} فقط!\n"
+        f"📍 {area}\n"
+        f"👇 اضغط الرابط لتشوف اسم المحل وموقعه وباقي الأسعار مجاناً:"
+    )
+    return f"https://t.me/share/url?url={urllib.parse.quote(target_url)}&text={urllib.parse.quote(share_text)}"
+
+
+def build_deal_action_markup(deal: dict, chat_id: str, expanded: bool = False, show_collapse: bool = True) -> InlineKeyboardMarkup:
+    """بناء أزرار التفاعل أسفل كل بطاقة صفقة متضمنة زر «ابعث السعر لصاحبك»"""
+    deal_id = deal.get("id")
+    share_btn = InlineKeyboardButton("📤 ابعث السعر لصاحبك", url=build_deal_share_url(deal, chat_id))
+    rows = []
+    if expanded:
+        if deal.get("image_url"):
+            rows.append([InlineKeyboardButton("🖼️ معاينة صورة الإعلان الأصلية", callback_data=f"deal_photo:{deal_id}")])
+        rows.append([share_btn])
+        if show_collapse:
+            rows.append([InlineKeyboardButton("🔼 إخفاء التفاصيل", callback_data=f"deal_collapse:{deal_id}")])
+    else:
+        rows.append([InlineKeyboardButton("👁️ عرض تفاصيل المتجر والموقع", callback_data=f"deal_expand:{deal_id}")])
+        rows.append([share_btn])
+    return InlineKeyboardMarkup(rows)
 
 
 def build_referral_share_payload(chat_id: str, locked_prompt: bool = False) -> tuple[str, InlineKeyboardMarkup]:
@@ -385,6 +424,49 @@ AREA_QUERIES = {
     }
 }
 
+async def _process_referral_start(new_user_chat_id: str, inviter_id: str, bot):
+    """تسجيل إحالة مشترك جديد وإرسال إشعار التقدم أو الفتح التلقائي للداعي"""
+    updated_inviter = db.record_referral(new_user_chat_id=new_user_chat_id, inviter_chat_id=inviter_id)
+    if not updated_inviter:
+        return
+    try:
+        inv_name = updated_inviter.get("full_name") or "صديق صفقات"
+        ref_cnt = int(updated_inviter.get("referral_count") or 1)
+        required = db.get_referral_required_count()
+        already_unlocked = int(updated_inviter.get("referral_unlocked") or 0) == 1
+        _, inv_share_url = get_referral_share_url(str(inviter_id))
+
+        if ref_cnt >= required and not already_unlocked:
+            db.set_referral_unlocked(str(inviter_id), True)
+            notify_text = (
+                f"🎉🔥 **مبارك يا {inv_name}! اكتمل الهدف بنجاح!**\n\n"
+                f"أتممت `{ref_cnt} / {required}` دعوات ناجحة عبر رابطك 🤝\n"
+                f"🔓 **تم فتح ميزة كشف تفاصيل المتاجر والمواقع وأرقام التواصل لحسابك الآن وإلى الأبد!** ✅\n\n"
+                f"👇 اضغط الآن على «👁️ عرض تفاصيل المتجر والموقع» تحت أي صفقة لتظهر لك كل التفاصيل فوراً!"
+            )
+            notify_kb = InlineKeyboardMarkup([[InlineKeyboardButton("🏠 القائمة الرئيسية", callback_data="nav_main")]])
+        else:
+            rem = max(0, required - ref_cnt)
+            rem_line = f"⏳ **متبقي لفتح تفاصيل المتاجر:** `{rem}` دعوات فقط!\n" if (db.is_referral_gate_enabled() and not already_unlocked) else ""
+            notify_text = (
+                f"🎉 **مبارك يا {inv_name}!**\n"
+                f"انضم مشترك جديد الآن عن طريق رابط دعوتك الخاصة 🤝\n\n"
+                f"🎯 **إجمالي دعواتك الناجحة:** `{ref_cnt}` / `{required}`\n"
+                f"{rem_line}"
+                f"شكراً لمساهمتك في مساعدة أهالي غزة للوصول لأرخص الأسعار ❤️"
+            )
+            notify_kb = InlineKeyboardMarkup([[InlineKeyboardButton("📤 متابعة المشاركة على تليجرام", url=inv_share_url)]])
+
+        await bot.send_message(
+            chat_id=str(inviter_id),
+            text=notify_text,
+            parse_mode="Markdown",
+            reply_markup=notify_kb
+        )
+    except Exception as e:
+        logging.warning(f"[ReferralNotify] Failed notifying {inviter_id}: {e}")
+
+
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """الترحيب بالمستخدم وعرض لوحة التحكم الرئيسية المنظمة"""
     user = update.effective_user
@@ -419,112 +501,81 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         reply_markup=get_main_menu_keyboard(is_admin=is_admin)
     )
 
-    # معالجة الروابط العميقة القادمة من صفحة العروض العامة أو القناة (?start=deal_123)
+    # معالجة الروابط العميقة القادمة من صفحة العروض أو القناة أو مشاركة صفقة (?start=deal_123 أو d_123_r_456)
     start_param = context.args[0].strip() if getattr(context, "args", None) else ""
     db.log_analytics_event("bot_visit", start_param or "direct", source=chat_id)
-    if start_param.startswith("deal_"):
+
+    deal_id_to_show = None
+    m_deal_ref = re.match(r"^d_(\d+)_r_(\d+)$", start_param)
+    if m_deal_ref:
+        deal_id_to_show = int(m_deal_ref.group(1))
+        await _process_referral_start(chat_id, m_deal_ref.group(2), context.bot)
+    elif start_param.startswith("deal_"):
         deal_id_str = start_param.split("deal_", 1)[1]
         if deal_id_str.isdigit():
-            deal_id = int(deal_id_str)
-            with db.get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute("""
-                SELECT d.*, s.name as store_name, s.url as store_url, COALESCE(s.is_partner, 0) as is_partner
-                FROM deals d
-                LEFT JOIN stores s ON d.store_id = s.id
-                WHERE d.id = ?
-                """, (deal_id,))
-                row = cursor.fetchone()
-            if row:
-                deal = dict(row)
-                if _is_deal_details_locked_for_user(chat_id, is_admin):
-                    compact_card = render_deal_card(deal, is_admin=is_admin, compact=True)
-                    expand_kb = InlineKeyboardMarkup([[InlineKeyboardButton("👁️ عرض تفاصيل المتجر والموقع", callback_data=f"deal_expand:{deal_id}")]])
-                    try:
-                        await update.message.reply_text(
-                            compact_card,
-                            parse_mode="Markdown",
-                            protect_content=True,
-                            disable_web_page_preview=True,
-                            reply_markup=expand_kb
-                        )
-                    except Exception:
-                        await update.message.reply_text(
-                            compact_card.replace("*", "").replace("`", ""),
-                            protect_content=True,
-                            disable_web_page_preview=True,
-                            reply_markup=expand_kb
-                        )
-                    lock_msg, lock_kb = build_referral_share_payload(chat_id, locked_prompt=True)
+            deal_id_to_show = int(deal_id_str)
+
+    if deal_id_to_show is not None:
+        deal_id = deal_id_to_show
+        with db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+            SELECT d.*, s.name as store_name, s.url as store_url, COALESCE(s.is_partner, 0) as is_partner
+            FROM deals d
+            LEFT JOIN stores s ON d.store_id = s.id
+            WHERE d.id = ?
+            """, (deal_id,))
+            row = cursor.fetchone()
+        if row:
+            deal = dict(row)
+            if _is_deal_details_locked_for_user(chat_id, is_admin):
+                compact_card = render_deal_card(deal, is_admin=is_admin, compact=True)
+                expand_kb = build_deal_action_markup(deal, chat_id, expanded=False)
+                try:
                     await update.message.reply_text(
-                        lock_msg,
+                        compact_card,
                         parse_mode="Markdown",
-                        reply_markup=lock_kb,
-                        disable_web_page_preview=True
+                        protect_content=True,
+                        disable_web_page_preview=True,
+                        reply_markup=expand_kb
                     )
-                else:
-                    unlocked_card = "🔓 **تم كشف تفاصيل المتجر والموقع بنجاح:**\n\n" + render_deal_card(deal, is_admin=is_admin, compact=False)
-                    btns = []
-                    if deal.get("image_url"):
-                        btns.append([InlineKeyboardButton("🖼️ معاينة صورة الإعلان الأصلية", callback_data=f"deal_photo:{deal_id}")])
-                    markup = InlineKeyboardMarkup(btns) if btns else None
-                    try:
-                        await update.message.reply_text(
-                            unlocked_card,
-                            parse_mode="Markdown",
-                            protect_content=True,
-                            disable_web_page_preview=True,
-                            reply_markup=markup
-                        )
-                    except Exception:
-                        await update.message.reply_text(
-                            unlocked_card.replace("*", "").replace("`", ""),
-                            protect_content=True,
-                            disable_web_page_preview=True,
-                            reply_markup=markup
-                        )
+                except Exception:
+                    await update.message.reply_text(
+                        compact_card.replace("*", "").replace("`", ""),
+                        protect_content=True,
+                        disable_web_page_preview=True,
+                        reply_markup=expand_kb
+                    )
+                lock_msg, lock_kb = build_referral_share_payload(chat_id, locked_prompt=True)
+                await update.message.reply_text(
+                    lock_msg,
+                    parse_mode="Markdown",
+                    reply_markup=lock_kb,
+                    disable_web_page_preview=True
+                )
+            else:
+                unlocked_card = "🔓 **تم كشف تفاصيل المتجر والموقع بنجاح:**\n\n" + render_deal_card(deal, is_admin=is_admin, compact=False)
+                markup = build_deal_action_markup(deal, chat_id, expanded=True, show_collapse=False)
+                try:
+                    await update.message.reply_text(
+                        unlocked_card,
+                        parse_mode="Markdown",
+                        protect_content=True,
+                        disable_web_page_preview=True,
+                        reply_markup=markup
+                    )
+                except Exception:
+                    await update.message.reply_text(
+                        unlocked_card.replace("*", "").replace("`", ""),
+                        protect_content=True,
+                        disable_web_page_preview=True,
+                        reply_markup=markup
+                    )
     elif start_param in ("channel_teaser", "web_offers_bar", "fb_ad", "fb_post", "fb_manual", "channel_share", "web_share", "web_hero") or start_param.startswith("ref_"):
         # معالجة الدعوة والانتشار الفيروسي (?start=ref_<inviter_id>)
         if start_param.startswith("ref_"):
             inviter_id = start_param.split("ref_", 1)[1].strip()
-            updated_inviter = db.record_referral(new_user_chat_id=chat_id, inviter_chat_id=inviter_id)
-            if updated_inviter:
-                try:
-                    inv_name = updated_inviter.get("full_name") or "صديق صفقات"
-                    ref_cnt = int(updated_inviter.get("referral_count") or 1)
-                    required = db.get_referral_required_count()
-                    already_unlocked = int(updated_inviter.get("referral_unlocked") or 0) == 1
-                    _, inv_share_url = get_referral_share_url(str(inviter_id))
-
-                    if ref_cnt >= required and not already_unlocked:
-                        db.set_referral_unlocked(str(inviter_id), True)
-                        notify_text = (
-                            f"🎉🔥 **مبارك يا {inv_name}! اكتمل الهدف بنجاح!**\n\n"
-                            f"أتممت `{ref_cnt} / {required}` دعوات ناجحة عبر رابطك 🤝\n"
-                            f"🔓 **تم فتح ميزة كشف تفاصيل المتاجر والمواقع وأرقام التواصل لحسابك الآن وإلى الأبد!** ✅\n\n"
-                            f"👇 اضغط الآن على «👁️ عرض تفاصيل المتجر والموقع» تحت أي صفقة لتظهر لك كل التفاصيل فوراً!"
-                        )
-                        notify_kb = InlineKeyboardMarkup([[InlineKeyboardButton("🏠 القائمة الرئيسية", callback_data="nav_main")]])
-                    else:
-                        rem = max(0, required - ref_cnt)
-                        rem_line = f"⏳ **متبقي لفتح تفاصيل المتاجر:** `{rem}` دعوات فقط!\n" if (db.is_referral_gate_enabled() and not already_unlocked) else ""
-                        notify_text = (
-                            f"🎉 **مبارك يا {inv_name}!**\n"
-                            f"انضم مشترك جديد الآن عن طريق رابط دعوتك الخاصة 🤝\n\n"
-                            f"🎯 **إجمالي دعواتك الناجحة:** `{ref_cnt}` / `{required}`\n"
-                            f"{rem_line}"
-                            f"شكراً لمساهمتك في مساعدة أهالي غزة للوصول لأرخص الأسعار ❤️"
-                        )
-                        notify_kb = InlineKeyboardMarkup([[InlineKeyboardButton("📤 متابعة المشاركة على تليجرام", url=inv_share_url)]])
-
-                    await context.bot.send_message(
-                        chat_id=str(inviter_id),
-                        text=notify_text,
-                        parse_mode="Markdown",
-                        reply_markup=notify_kb
-                    )
-                except Exception as e:
-                    logging.warning(f"[ReferralNotify] Failed notifying {inviter_id}: {e}")
+            await _process_referral_start(chat_id, inviter_id, context.bot)
 
         # عرض أحدث 3 لقطات حية مباشرة للقادمين من الويب أو القناة أو الدعوة لتجربة فورية سريعة
         with db.get_connection() as conn:
@@ -542,7 +593,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text("🔥 **أحدث 3 لقطات رصدها الرادار الآن:**", parse_mode="Markdown")
             for d in hot_deals:
                 card = render_deal_card(d, is_admin=is_admin, compact=True)
-                btn = InlineKeyboardMarkup([[InlineKeyboardButton("👁️ عرض تفاصيل المتجر والموقع", callback_data=f"deal_expand:{d['id']}")]])
+                btn = build_deal_action_markup(d, chat_id, expanded=False)
                 try:
                     await update.message.reply_text(card, parse_mode="Markdown", protect_content=True, disable_web_page_preview=True, reply_markup=btn)
                 except Exception:
@@ -925,16 +976,7 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         deal = dict(row)
         is_broadcast_msg = "صيد جديد" in (query.message.text or "")
         full_text = render_deal_card(deal, is_admin=is_admin, compact=False, is_broadcast=is_broadcast_msg)
-
-        detail_buttons = []
-        # إذا توفرت صورة العرض الأصلية، يظهر زر للمعاينة عند الطلب (توفيراً للبيانات)
-        if deal.get("image_url"):
-            detail_buttons.append([InlineKeyboardButton("🖼️ معاينة صورة الإعلان الأصلية", callback_data=f"deal_photo:{deal_id}")])
-
-        collapse_btn = InlineKeyboardButton("🔼 إخفاء التفاصيل", callback_data=f"deal_collapse:{deal_id}")
-        detail_buttons.append([collapse_btn])
-
-        detail_markup = InlineKeyboardMarkup(detail_buttons)
+        detail_markup = build_deal_action_markup(deal, chat_id, expanded=True, show_collapse=True)
         try:
             await query.message.edit_text(
                 full_text, 
@@ -1014,18 +1056,18 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         deal = dict(row)
         is_broadcast_msg = "صيد جديد" in (query.message.text or "")
         compact_text = render_deal_card(deal, is_admin=is_admin, compact=True, is_broadcast=is_broadcast_msg)
-        expand_btn = InlineKeyboardButton("👁️ عرض تفاصيل المتجر والموقع", callback_data=f"deal_expand:{deal_id}")
+        collapse_markup = build_deal_action_markup(deal, chat_id, expanded=False)
         try:
             await query.message.edit_text(
                 compact_text, 
                 parse_mode="Markdown", 
-                reply_markup=InlineKeyboardMarkup([[expand_btn]]),
+                reply_markup=collapse_markup,
                 disable_web_page_preview=True
             )
         except Exception:
             await query.message.edit_text(
                 compact_text.replace("*", "").replace("`", ""), 
-                reply_markup=InlineKeyboardMarkup([[expand_btn]]),
+                reply_markup=collapse_markup,
                 disable_web_page_preview=True
             )
         return
@@ -1159,21 +1201,21 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     for d in deals:
         deal_card = render_deal_card(d, is_admin=is_admin, compact=True)
-        expand_btn = InlineKeyboardButton("👁️ عرض تفاصيل المتجر والموقع", callback_data=f"deal_expand:{d['id']}")
+        deal_kb = build_deal_action_markup(d, chat_id, expanded=False)
         try:
             await query.message.reply_text(
                 deal_card, 
                 parse_mode="Markdown", 
                 protect_content=True, 
                 disable_web_page_preview=True,
-                reply_markup=InlineKeyboardMarkup([[expand_btn]])
+                reply_markup=deal_kb
             )
         except Exception:
             await query.message.reply_text(
                 deal_card.replace("*", "").replace("`", ""), 
                 protect_content=True, 
                 disable_web_page_preview=True,
-                reply_markup=InlineKeyboardMarkup([[expand_btn]])
+                reply_markup=deal_kb
             )
 
     await query.message.reply_text("👇 للتنقل واستعراض باقي الصفقات:", reply_markup=back_markup)
@@ -1313,21 +1355,21 @@ async def deals_search_command(update: Update, context: ContextTypes.DEFAULT_TYP
 
     for d in deals:
         deal_card = render_deal_card(d, is_admin=is_admin, compact=True)
-        expand_btn = InlineKeyboardButton("👁️ عرض تفاصيل المتجر والموقع", callback_data=f"deal_expand:{d['id']}")
+        deal_kb = build_deal_action_markup(d, chat_id, expanded=False)
         try:
             await update.message.reply_text(
                 deal_card, 
                 parse_mode="Markdown", 
                 protect_content=True, 
                 disable_web_page_preview=True,
-                reply_markup=InlineKeyboardMarkup([[expand_btn]])
+                reply_markup=deal_kb
             )
         except Exception:
             await update.message.reply_text(
                 deal_card.replace("*", "").replace("`", ""), 
                 protect_content=True, 
                 disable_web_page_preview=True,
-                reply_markup=InlineKeyboardMarkup([[expand_btn]])
+                reply_markup=deal_kb
             )
 
     await update.message.reply_text(

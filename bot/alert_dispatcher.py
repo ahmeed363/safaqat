@@ -3,7 +3,7 @@ from typing import Dict, Any, List, Optional
 from telegram import Bot, InlineKeyboardMarkup, InlineKeyboardButton
 from config.settings import settings
 from database.db_manager import db
-from bot.telegram_bot import render_deal_card
+from bot.telegram_bot import render_deal_card, build_deal_action_markup
 
 class AlertDispatcher:
     def __init__(self, bot_token: str = ""):
@@ -49,15 +49,10 @@ class AlertDispatcher:
             except Exception:
                 pass
 
-            reply_markup = None
-            if deal_id:
-                reply_markup = InlineKeyboardMarkup([[
-                    InlineKeyboardButton("👁️ عرض تفاصيل المتجر والموقع", callback_data=f"deal_expand:{deal_id}")
-                ]])
-
             for sub in subscribers:
                 chat_id = str(sub["telegram_chat_id"])
                 is_admin = (chat_id == str(settings.ADMIN_TELEGRAM_ID))
+                reply_markup = build_deal_action_markup(deal, chat_id, expanded=False) if deal_id else None
                 subscriber_text = render_deal_card(deal, is_admin=is_admin, is_broadcast=True, compact=True)
                 if insight:
                     subscriber_text += f"\n📉 *مؤشر التوفير:* أرخص بـ {insight['drop_pct']}% من متوسط السوق ({insight['avg_price']})"
