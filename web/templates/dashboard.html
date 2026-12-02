@@ -418,7 +418,7 @@
                         </h3>
                         <span id="analytics-bot-searches-pill" class="px-2.5 py-1 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-300 text-xs font-bold">بحث البوت: 0 | الموقع: 0</span>
                     </div>
-                    <div class="grid grid-cols-3 gap-3 text-center text-xs">
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center text-xs">
                         <div class="p-3 rounded-xl bg-slate-900 border border-slate-700">
                             <div class="text-slate-400 font-bold mb-1">دخول البوت</div>
                             <div id="bot-visits-total" class="text-lg font-black text-white">0</div>
@@ -430,6 +430,10 @@
                         <div class="p-3 rounded-xl bg-slate-900 border border-slate-700">
                             <div class="text-slate-400 font-bold mb-1">كشف تفاصيل عرض</div>
                             <div id="bot-unlocks-total" class="text-lg font-black text-amber-400">0</div>
+                        </div>
+                        <div class="p-3 rounded-xl bg-slate-900 border border-slate-700">
+                            <div class="text-slate-400 font-bold mb-1">🔒 اصطدام بقفل الـ 5 دعوات</div>
+                            <div id="bot-lock-hits-total" class="text-lg font-black text-rose-400">0</div>
                         </div>
                     </div>
                     <div id="analytics-bot-refs" class="flex flex-wrap gap-2 text-xs text-slate-400"></div>
@@ -2095,6 +2099,9 @@ https://safaqat-pi7r.onrender.com/gaza
                 document.getElementById('bot-visits-total').textContent = analytics.bot_visits_total || 0;
                 document.getElementById('bot-unique-visitors').textContent = analytics.bot_unique_visitors || 0;
                 document.getElementById('bot-unlocks-total').textContent = analytics.bot_unlocks || 0;
+                if (document.getElementById('bot-lock-hits-total')) {
+                    document.getElementById('bot-lock-hits-total').textContent = analytics.bot_lock_hits || 0;
+                }
 
                 const refs = analytics.bot_visits_by_ref || [];
                 document.getElementById('analytics-bot-refs').innerHTML = refs.length

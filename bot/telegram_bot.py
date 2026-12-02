@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes, TypeHandler
 from config.settings import settings
-from database.db_manager import db
+from database.db_manager import db, DEALS_RECENCY_ORDER_SQL, compute_dynamic_deal_time
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO
@@ -90,12 +90,11 @@ def render_deal_card(deal: dict, is_admin: bool = False, is_broadcast: bool = Fa
     price_formatted = format_price(deal.get("price", 0), deal.get("currency", "ILS"))
     store = deal.get("store_name") or "أحد المتاجر في غزة"
     location = deal.get("location") or "قطاع غزة"
-    ctime = deal.get("creation_time")
-    if ctime and int(ctime) > 0:
-        from core.monitor_engine import format_post_timestamp
-        time_str = format_post_timestamp(int(ctime))
-    else:
-        time_str = deal.get("post_time_text") or format_deal_time(deal.get("created_at"))
+    time_str = compute_dynamic_deal_time(
+        deal.get("creation_time"),
+        deal.get("created_at"),
+        deal.get("post_time_text") or "",
+    )
     summary = str(deal.get("summary_ar") or "").strip()
     phone = str(deal.get("phone_contact") or "").strip()
     if phone in ["None", "غير متوفر", "لا يوجد"]:
@@ -529,6 +528,8 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if row:
             deal = dict(row)
             if _is_deal_details_locked_for_user(chat_id, is_admin):
+                if not is_admin:
+                    db.log_analytics_event("bot_lock_hit", str(deal_id), source=chat_id)
                 compact_card = render_deal_card(deal, is_admin=is_admin, compact=True)
                 expand_kb = build_deal_action_markup(deal, chat_id, expanded=False)
                 try:
@@ -945,7 +946,10 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # توسيع بطاقة العرض وإظهار كامل التفاصيل
     if data.startswith("deal_expand:"):
+        deal_id = int(data.split(":")[1])
         if _is_deal_details_locked_for_user(chat_id, is_admin):
+            if not is_admin:
+                db.log_analytics_event("bot_lock_hit", str(deal_id), source=chat_id)
             req = db.get_referral_required_count()
             await query.answer(f"🔒 هذه الميزة تتطلب دعوة {req} أصدقاء لفتحها!", show_alert=False)
             lock_msg, lock_kb = build_referral_share_payload(chat_id, locked_prompt=True)
@@ -957,7 +961,6 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
-        deal_id = int(data.split(":")[1])
         db.log_analytics_event("bot_unlock", str(deal_id), source=chat_id)
         with db.get_connection() as conn:
             cursor = conn.cursor()
@@ -1103,19 +1106,12 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             total_pages = max(1, (total_count + page_size - 1) // page_size)
             offset = (page - 1) * page_size
 
-            cursor.execute("""
+            cursor.execute(f"""
             SELECT d.*, s.name as store_name, s.url as store_url 
             FROM deals d 
             LEFT JOIN stores s ON d.store_id = s.id 
             WHERE d.store_id = ? AND d.is_bargain = 1
-            ORDER BY 
-                CASE 
-                    WHEN d.post_time_text LIKE 'اليوم%' THEN 1 
-                    WHEN d.post_time_text LIKE 'أمس%' THEN 2 
-                    ELSE 3 
-                END ASC,
-                COALESCE(d.creation_time, 0) DESC,
-                d.id DESC
+            ORDER BY {DEALS_RECENCY_ORDER_SQL}
             LIMIT ? OFFSET ?
             """, (store_id, page_size, offset))
             deals = [dict(row) for row in cursor.fetchall()]
@@ -1153,14 +1149,7 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             FROM deals d 
             LEFT JOIN stores s ON d.store_id = s.id 
             WHERE {info_dict['where']}
-            ORDER BY 
-                CASE 
-                    WHEN d.post_time_text LIKE 'اليوم%' THEN 1 
-                    WHEN d.post_time_text LIKE 'أمس%' THEN 2 
-                    ELSE 3 
-                END ASC,
-                COALESCE(d.creation_time, 0) DESC,
-                d.id DESC
+            ORDER BY {DEALS_RECENCY_ORDER_SQL}
             LIMIT ? OFFSET ?
             """
             cursor.execute(query_sql, (page_size, offset))
@@ -1325,14 +1314,7 @@ async def deals_search_command(update: Update, context: ContextTypes.DEFAULT_TYP
         LEFT JOIN stores s ON d.store_id = s.id 
         WHERE ({where_sql})
           AND d.is_bargain = 1
-        ORDER BY 
-            CASE 
-                WHEN d.post_time_text LIKE 'اليوم%' THEN 1 
-                WHEN d.post_time_text LIKE 'أمس%' THEN 2 
-                ELSE 3 
-            END ASC,
-            COALESCE(d.creation_time, 0) DESC,
-            d.id DESC
+        ORDER BY {DEALS_RECENCY_ORDER_SQL}
         LIMIT 10
         """, params)
         deals = [dict(row) for row in cursor.fetchall()]

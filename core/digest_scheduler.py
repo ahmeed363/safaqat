@@ -12,7 +12,7 @@ import arabic_reshaper
 from bidi.algorithm import get_display
 
 from config.settings import settings
-from database.db_manager import db
+from database.db_manager import db, DEALS_RECENCY_ORDER_SQL
 
 FONTS_DIR = Path(settings.BASE_DIR) / "assets" / "fonts"
 FONT_BOLD_PATH = str(FONTS_DIR / "NotoNaskhArabic-Bold.ttf")
@@ -129,21 +129,15 @@ def get_digest_data(limit: int = 80, slot_hour: Optional[int] = None) -> Dict[st
         cursor = conn.cursor()
         cursor.execute("SELECT COUNT(*) FROM stores WHERE is_verified = 1")
         stores_count = cursor.fetchone()[0]
-        cursor.execute("""
+        cursor.execute(f"""
         SELECT d.id, d.store_id, d.product_name, d.price, d.currency, d.location, d.post_time_text, d.creation_time,
                s.name as store_name, s.city_area as store_area, s.category as store_category, COALESCE(s.is_partner, 0) as is_partner
         FROM deals d
         LEFT JOIN stores s ON d.store_id = s.id
         WHERE d.is_bargain = 1 AND d.price > 0
         ORDER BY
-            CASE
-                WHEN d.post_time_text LIKE 'اليوم%' THEN 1
-                WHEN d.post_time_text LIKE 'أمس%' THEN 2
-                ELSE 3
-            END ASC,
             COALESCE(s.is_partner, 0) DESC,
-            COALESCE(d.creation_time, 0) DESC,
-            d.id DESC
+            {DEALS_RECENCY_ORDER_SQL}
         LIMIT 250
         """)
         rows = [dict(r) for r in cursor.fetchall()]

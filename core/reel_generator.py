@@ -20,7 +20,7 @@ from core.digest_scheduler import (
     get_gaza_now,
 )
 from core.price_insights import compute_price_insight
-from database.db_manager import db
+from database.db_manager import db, DEALS_RECENCY_ORDER_SQL
 
 logger = logging.getLogger(__name__)
 
@@ -150,13 +150,13 @@ def fetch_today_reel_deals(limit: int = 6) -> List[Dict[str, Any]]:
 
     with db.get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(f"""
         SELECT d.id, d.store_id, d.product_name, d.price, d.currency, d.location, d.post_time_text,
                s.name AS store_name, s.city_area AS store_area, COALESCE(s.is_partner, 0) AS is_partner
         FROM deals d
         LEFT JOIN stores s ON d.store_id = s.id
         WHERE d.is_bargain = 1 AND d.price > 0 AND d.price <= 150
-        ORDER BY COALESCE(s.is_partner, 0) DESC, d.id DESC
+        ORDER BY COALESCE(s.is_partner, 0) DESC, {DEALS_RECENCY_ORDER_SQL}
         LIMIT 220
         """)
         rows = [dict(r) for r in cursor.fetchall()]

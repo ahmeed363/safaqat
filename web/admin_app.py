@@ -15,7 +15,13 @@ from pydantic import BaseModel
 sys.path.insert(0, os.path.abspath("."))
 
 from config.settings import settings
-from database.db_manager import db
+from database.db_manager import (
+    db,
+    DEALS_RECENCY_ORDER_SQL,
+    TODAY_DEALS_GAZA_WHERE_SQL,
+    compute_dynamic_deal_time,
+    is_deal_fresh,
+)
 from telegram import Bot
 
 tg_application_instance = None
@@ -357,20 +363,6 @@ def _normalize_whatsapp_phone(raw_phone: str) -> tuple[str, str]:
     return digits, digits
 
 
-def _is_fresh_deal(post_time_text: str, creation_time: Any) -> bool:
-    """تحديد هل العرض حديث (اليوم أو أمس أو خلال 48 ساعة)"""
-    pt = str(post_time_text or "")
-    if any(k in pt for k in ("اليوم", "أمس", "ساعة", "ساعات", "دقيقة", "دقائق", "الآن")):
-        return True
-    try:
-        ct = int(creation_time or 0)
-        if ct > 0 and (time.time() - ct) <= 48 * 3600:
-            return True
-    except Exception:
-        pass
-    return False
-
-
 @app.get("/api/public/deals")
 async def get_public_deals(limit: int = Query(120, ge=10, le=200)):
     """جلب أحدث الصفقات للعرض العام: فتح اسم وواتساب الشريك المعتمد، وإخفاء غير الشريك"""
@@ -380,25 +372,19 @@ async def get_public_deals(limit: int = Query(120, ge=10, le=200)):
         cursor = conn.cursor()
         cursor.execute("SELECT COUNT(*) FROM stores WHERE is_verified = 1")
         stores_count = cursor.fetchone()[0]
-        cursor.execute("SELECT COUNT(*) FROM deals WHERE is_bargain = 1 AND (post_time_text LIKE 'اليوم%' OR created_at >= date('now'))")
+        cursor.execute(f"SELECT COUNT(*) FROM deals WHERE is_bargain = 1 AND {TODAY_DEALS_GAZA_WHERE_SQL}")
         today_deals_count = cursor.fetchone()[0]
 
-        cursor.execute("""
-        SELECT d.id, d.product_name, d.price, d.currency, d.location, d.post_time_text, d.creation_time,
+        cursor.execute(f"""
+        SELECT d.id, d.product_name, d.price, d.currency, d.location, d.post_time_text, d.creation_time, d.created_at,
                d.phone_contact, s.name as store_name, s.phone as store_phone,
                s.city_area as store_area, s.category as store_category, COALESCE(s.is_partner, 0) as is_partner
         FROM deals d
         LEFT JOIN stores s ON d.store_id = s.id
         WHERE d.is_bargain = 1
         ORDER BY
-            CASE
-                WHEN d.post_time_text LIKE 'اليوم%' THEN 1
-                WHEN d.post_time_text LIKE 'أمس%' THEN 2
-                ELSE 3
-            END ASC,
             COALESCE(s.is_partner, 0) DESC,
-            COALESCE(d.creation_time, 0) DESC,
-            d.id DESC
+            {DEALS_RECENCY_ORDER_SQL}
         LIMIT ?
         """, (limit,))
         rows = [dict(r) for r in cursor.fetchall()]
@@ -428,13 +414,13 @@ async def get_public_deals(limit: int = Query(120, ge=10, le=200)):
             "price": p_str,
             "currency": curr_label,
             "area": _extract_general_area(r.get("location", ""), r.get("store_area", "")),
-            "post_time_text": r.get("post_time_text") or "اليوم",
+            "post_time_text": compute_dynamic_deal_time(r.get("creation_time"), r.get("created_at"), r.get("post_time_text") or ""),
             "category": r.get("store_category") or "عام",
             "is_partner": is_partner,
             "store_name": (r.get("store_name") or "") if is_partner else None,
             "phone": phone_disp if is_partner else "",
             "whatsapp": phone_wa if is_partner else "",
-            "is_fresh": _is_fresh_deal(r.get("post_time_text", ""), r.get("creation_time")),
+            "is_fresh": is_deal_fresh(r.get("creation_time"), r.get("created_at")),
             "drop_pct": insight["drop_pct"] if insight else None,
             "avg_price": insight["avg_price"] if insight else None,
         })
@@ -471,21 +457,17 @@ async def get_deals(limit: int = 150, _: bool = Depends(require_admin)):
     """جلب أحدث الصفقات المسجلة بالرادار"""
     with db.get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(f"""
         SELECT d.*, s.name as store_name, s.url as store_url 
         FROM deals d 
         LEFT JOIN stores s ON d.store_id = s.id 
-        ORDER BY 
-            CASE 
-                WHEN d.post_time_text LIKE 'اليوم%' THEN 1 
-                WHEN d.post_time_text LIKE 'أمس%' THEN 2 
-                ELSE 3 
-            END ASC,
-            COALESCE(d.creation_time, 0) DESC,
-            d.id DESC
+        ORDER BY {DEALS_RECENCY_ORDER_SQL}
         LIMIT ?
         """, (limit,))
-        return [dict(row) for row in cursor.fetchall()]
+        deals = [dict(row) for row in cursor.fetchall()]
+        for d in deals:
+            d["post_time_text"] = compute_dynamic_deal_time(d.get("creation_time"), d.get("created_at"), d.get("post_time_text") or "")
+        return deals
 
 @app.put("/api/deals/{deal_id}")
 async def update_deal_endpoint(deal_id: int, payload: DealUpdatePayload, _: bool = Depends(require_admin)):
@@ -627,20 +609,13 @@ async def generate_manual_facebook_post(
 
     with db.get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(f"""
         SELECT d.id, d.product_name, d.price, d.currency, d.location, d.summary_ar, d.post_time_text,
                s.name AS store_name, s.city_area AS store_area
         FROM deals d
         LEFT JOIN stores s ON d.store_id = s.id
         WHERE d.is_bargain = 1 AND d.price > 0
-        ORDER BY
-            CASE
-                WHEN d.post_time_text LIKE 'اليوم%' THEN 1
-                WHEN d.post_time_text LIKE 'أمس%' THEN 2
-                ELSE 3
-            END ASC,
-            COALESCE(d.creation_time, 0) DESC,
-            d.id DESC
+        ORDER BY {DEALS_RECENCY_ORDER_SQL}
         LIMIT 800
         """)
         rows = [dict(r) for r in cursor.fetchall()]

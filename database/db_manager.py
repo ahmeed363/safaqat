@@ -1,7 +1,78 @@
 import sqlite3
-from datetime import datetime, timedelta
+import time
+from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Optional
 from config.settings import settings
+
+DEALS_RECENCY_ORDER_SQL = "COALESCE(NULLIF(d.creation_time, 0), CAST(strftime('%s', d.created_at) AS INTEGER), 0) DESC, d.id DESC"
+TODAY_DEALS_GAZA_WHERE_SQL = "((CASE WHEN COALESCE(creation_time, 0) > 0 THEN date(creation_time, 'unixepoch', '+2 hours') ELSE date(created_at, '+2 hours') END) = date('now', '+2 hours'))"
+
+
+def _parse_deal_utc_ts(creation_time: Any, created_at: Any) -> Optional[float]:
+    """استخراج الطابع الزمني الفعلي (Unix seconds) من وقت فيسبوك أو وقت الحفظ في القاعدة"""
+    try:
+        ct = int(creation_time or 0)
+        if ct > 0:
+            return float(ct)
+    except Exception:
+        pass
+    if created_at:
+        raw = str(created_at).strip()
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S"):
+            try:
+                return datetime.strptime(raw, fmt).replace(tzinfo=timezone.utc).timestamp()
+            except ValueError:
+                continue
+    return None
+
+
+def compute_dynamic_deal_time(creation_time: Any, created_at: Any, fallback_post_time: str = "") -> str:
+    """حساب توقيت الصفقة ديناميكياً بتوقيت غزة لمنع بقاء كلمة (اليوم) على عروض الأسبوع الماضي"""
+    ts = _parse_deal_utc_ts(creation_time, created_at)
+    if ts is None:
+        return fallback_post_time or "حديثاً"
+
+    try:
+        from zoneinfo import ZoneInfo
+        gaza_tz = ZoneInfo("Asia/Gaza")
+    except Exception:
+        gaza_tz = timezone(timedelta(hours=2))
+
+    dt = datetime.fromtimestamp(ts, tz=gaza_tz)
+    now = datetime.now(gaza_tz)
+    diff_seconds = max(0.0, (now - dt).total_seconds())
+    hour_str = dt.strftime("%I:%M").lstrip("0")
+    am_pm = "م" if dt.hour >= 12 else "ص"
+    exact_time = f"الساعة {hour_str} {am_pm}"
+
+    if dt.date() == now.date():
+        if diff_seconds < 60:
+            rel = "الآن مباشرة ⚡"
+        elif diff_seconds < 3600:
+            rel = f"قبل {max(1, int(diff_seconds // 60))} دقيقة ⚡"
+        elif diff_seconds < 7200:
+            rel = "قبل ساعة واحدة"
+        elif diff_seconds < 36000:
+            rel = f"قبل {int(diff_seconds // 3600)} ساعات"
+        else:
+            rel = f"قبل {int(diff_seconds // 3600)} ساعة"
+        return f"اليوم {exact_time} ({rel})"
+
+    if dt.date() == (now.date() - timedelta(days=1)):
+        return f"أمس {exact_time}"
+
+    days = (now.date() - dt.date()).days
+    if days == 2:
+        return f"بتاريخ {dt.strftime('%d/%m/%Y')} {exact_time} (قبل يومين)"
+    return f"بتاريخ {dt.strftime('%d/%m/%Y')} {exact_time} (قبل {days} أيام)"
+
+
+def is_deal_fresh(creation_time: Any, created_at: Any, max_hours: int = 48) -> bool:
+    """التحقق الفعلي من حداثة العرض خلال آخر 48 ساعة اعتماداً على الوقت الحقيقي"""
+    ts = _parse_deal_utc_ts(creation_time, created_at)
+    if ts is None:
+        return False
+    return (time.time() - ts) <= max_hours * 3600
 
 def _turso_sync(query: str, params: tuple = ()):
     """مزامنة الاستعلام في الخلفية مع Turso Cloud لحماية البيانات من الضياع"""
@@ -411,7 +482,7 @@ class DatabaseManager:
             cursor.execute("SELECT COUNT(*) FROM deals WHERE is_bargain = 1")
             total_deals = cursor.fetchone()[0]
             
-            cursor.execute("SELECT COUNT(*) FROM deals WHERE post_time_text LIKE 'اليوم%' OR created_at >= date('now')")
+            cursor.execute(f"SELECT COUNT(*) FROM deals WHERE is_bargain = 1 AND {TODAY_DEALS_GAZA_WHERE_SQL}")
             today_deals = cursor.fetchone()[0]
             
             cursor.execute("SELECT COUNT(*) FROM deals WHERE image_url IS NOT NULL AND length(image_url) > 0")
@@ -778,6 +849,12 @@ class DatabaseManager:
             bot_unlocks = cursor.fetchone()[0]
 
             cursor.execute("""
+                SELECT COUNT(*) FROM analytics_events
+                WHERE event_type = 'bot_lock_hit' AND created_at >= datetime('now', ?)
+            """, (since,))
+            bot_lock_hits = cursor.fetchone()[0]
+
+            cursor.execute("""
                 SELECT
                     CASE
                         WHEN value LIKE 'deal_%' THEN 'كشف عرض من /gaza'
@@ -838,6 +915,7 @@ class DatabaseManager:
             "bot_visits_total": bot_visits_total,
             "bot_unique_visitors": bot_unique_visitors,
             "bot_unlocks": bot_unlocks,
+            "bot_lock_hits": bot_lock_hits,
             "bot_visits_by_ref": bot_visits_by_ref,
             "recent_bot_visitors": recent_bot_visitors,
             "search_by_platform": search_by_platform,
